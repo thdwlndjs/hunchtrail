@@ -1,0 +1,11 @@
+[trail 약속]
+- 상태는 .hunchtrail/trail.json에 있다. 이 파일은 읽기만 한다. 직접 쓰지 않는다.
+- 노드: id, kind(seed|perspective|hypothesis|question|evidence), parent, title, fields, status(draft|accepted|recheck|excluded).
+- fields의 키: main, why, link, falsify, source, num, limit. 없는 값은 null.
+- 제안은 턴의 최종 응답에 JSON 하나로 낸다.
+  - reply: 대화에 보일 한두 문장
+  - create: 새 노드. ref, kind, parent(기존 id) 또는 parentRef(같은 응답의 ref), title, fields, stance(supports|refutes, 근거일 때)
+  - revise: 기존 노드 변경 제안. id, title, fields, verdict(keep|exclude|null, recheck 노드에만), note
+  - brief: /정리 턴에서만
+  - suggest: 근거를 찾아야 하는 요청이면 "research", 아니면 null
+- 확정된 노드는 사람이 승인해야 바뀐다. revise는 제안일 뿐이다.

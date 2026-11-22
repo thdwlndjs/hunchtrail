@@ -1,0 +1,369 @@
+'use strict';
+/*
+ * 주장·근거의 상태를 지키는 순수 로직. 시안(prototype v6)의 판단 함수를 DOM 없이 옮긴 것.
+ * 모든 함수는 trail 객체 T = { nodes, brief, judgments, mut } 를 인자로 받는다.
+ * 전파·확정 노드 보호·판단 기록은 여기서만 일어난다 (원칙 3: 사람이 확정한 것은 코드가 지킨다).
+ *
+ * fx = { thread: [], toast: null } 는 호출자가 비워서 넘기는 부수 효과 수집기다.
+ * 대화에 붙일 항목(thread)과 화면에 띄울 안내(toast)를 여기에 쌓는다.
+ */
+
+const KIND = { seed: '출발 관찰', perspective: '관점', hypothesis: '가설', question: '검증 항목', evidence: '근거' };
+const CHILD = { seed: 'perspective', perspective: 'hypothesis', hypothesis: 'question', question: 'evidence' };
+const SLOTS = {
+  seed: ['main'],
+  perspective: ['main', 'why'],
+  hypothesis: ['main', 'link', 'falsify'],
+  question: ['main', 'source'],
+  evidence: ['main', 'num', 'source', 'link', 'limit'],
+};
+const FIELD_KEYS = ['main', 'why', 'link', 'falsify', 'source', 'num', 'limit'];
+const BRIEF_KEYS = ['title', 'summary', 'problem', 'hypothesis', 'uncertainty'];
+const STANCES = ['supports', 'refutes'];
+const LIMITS = { title: 500, field: 5000 };
+
+const clone = v => JSON.parse(JSON.stringify(v));
+const now = () => new Date().toISOString();
+const uid = p => p + '-' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+const short = (t, n) => { n = n || 16; t = t || ''; return t.length > n ? t.slice(0, n) + '…' : t; };
+const hhmm = iso => {
+  try { const d = new Date(iso); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  catch (_) { return ''; }
+};
+const mk = (id, kind, parent, title, fields, o) =>
+  Object.assign({ id, kind, parent, title, fields: fields || {}, origin: 'human', status: 'accepted', prov: { by: 'human' } }, o || {});
+
+/* ---------- 트리 ---------- */
+const node = (T, id) => T.nodes.find(n => n.id === id);
+const children = (T, id) => T.nodes.filter(n => n.parent === id);
+const isClaim = n => !!n && (n.kind === 'perspective' || n.kind === 'hypothesis');
+const isPend = n => !!n && (n.status === 'draft' || !!n.rev);
+
+function order(T) {
+  const out = [];
+  (function w(id) { const n = node(T, id); if (!n) return; out.push(n); children(T, id).forEach(c => w(c.id)); })('s');
+  return out;
+}
+function alive(T, n) {
+  let c = n;
+  while (c) { if (c.status === 'excluded') return false; c = node(T, c.parent); }
+  return true;
+}
+function liveKids(T, id) { return children(T, id).filter(c => c.status !== 'draft' && c.status !== 'excluded'); }
+function pending(T) { return order(T).filter(n => isPend(n) && alive(T, n)); }
+function evidenceUnder(T, id) {
+  const out = [];
+  (function w(x) { for (const c of liveKids(T, x)) { if (c.kind === 'evidence') out.push(c); w(c.id); } })(id);
+  return out;
+}
+function sub(T, id) {
+  const ids = new Set([id]);
+  let ch = true;
+  while (ch) { ch = false; for (const x of T.nodes) if (x.parent && ids.has(x.parent) && !ids.has(x.id)) { ids.add(x.id); ch = true; } }
+  return ids;
+}
+function numOf(T, n) {
+  if (n.kind === 'seed') return '';
+  const path = [];
+  let c = n;
+  while (c && c.parent) { const sib = children(T, c.parent); path.unshift(sib.indexOf(c) + 1); c = node(T, c.parent); }
+  return path.join('.');
+}
+function branchTop(T, n) {
+  let c = n;
+  while (c && c.parent && c.parent !== 's') c = node(T, c.parent);
+  return c && c.kind !== 'seed' ? c : null;
+}
+
+/* ---------- 빈 곳 판정 (시안의 gapOf가 기준) ---------- */
+function gapOf(T, n) {
+  if (!n || n.kind === 'seed' || n.status === 'draft' || !alive(T, n)) return null;
+  const kids = liveKids(T, n.id);
+  if (n.kind === 'hypothesis') {
+    if (!(n.fields.falsify || '').trim()) return { text: '반증 조건 비어 있음', type: 'ask', ask: '반증 조건을 채워줘' };
+    if (!(n.fields.link || '').trim()) return { text: '연결 비어 있음', type: 'ask', ask: '상위 관점과 이어지는 이유를 채워줘' };
+    if (!kids.length) return { text: '검증 항목 없음', type: 'research' };
+    const ev = evidenceUnder(T, n.id);
+    if (ev.length && !ev.some(e => e.stance === 'refutes')) return { text: '반박 미탐색', type: 'research' };
+  }
+  if (n.kind === 'question' && !kids.length) return { text: '근거 없음', type: 'research' };
+  if (n.kind === 'evidence') {
+    if (!(n.fields.source || '').trim()) return { text: '출처 없음', type: 'research' };
+    if (!(n.fields.link || '').trim()) return { text: '연결 비어 있음', type: 'research' };
+  }
+  return null;
+}
+function counts(T) {
+  const g = T.nodes.filter(n => gapOf(T, n)).length;
+  const r = T.nodes.filter(n => n.status === 'recheck' && alive(T, n)).length;
+  return { g, r };
+}
+
+// "/조사로 채울" 대상 노드 id들. activeFor(id)는 이미 진행 중인 요청이 있는지 묻는 함수.
+function gapTargets(T, activeFor) {
+  const ids = new Set();
+  T.nodes.forEach(n => {
+    const g = gapOf(T, n);
+    if (g && g.type === 'research' && !n.rev) {
+      const q0 = g.text === '반박 미탐색' ? liveKids(T, n.id).find(q => q.kind === 'question') : null;
+      ids.add(q0 ? q0.id : n.id);
+    }
+    if (n.status === 'recheck' && alive(T, n) && !n.rev && n.parent) ids.add(n.parent);
+  });
+  return [...ids].filter(id => {
+    const n = node(T, id);
+    return n && alive(T, n) && n.status !== 'draft' && !n.rev && !(activeFor && activeFor(id)) && !(n.kind === 'evidence' && ids.has(n.parent));
+  });
+}
+
+/* ---------- 사람의 판단 기록 (다음 턴에 함께 보내고 비운다) ---------- */
+function logJ(T, t, n, detail) {
+  T.judgments.push({ t, id: n.id, label: `${n.id.toUpperCase()} ${short(n.title || '제목 없음', 22)}`, detail: detail || '' });
+}
+const fmtJ = j => `${j.t} · ${j.label}${j.detail ? ' · ' + j.detail : ''}`;
+function drainJudgments(T) { const j = T.judgments; T.judgments = []; return j; }
+const bump = T => { T.mut++; };
+
+/* ---------- 전파: 주장이 바뀌면 아래 확정 항목을 재확인으로 ---------- */
+function propagate(T, fx, n) {
+  let k = 0;
+  for (const x of sub(T, n.id)) {
+    if (x === n.id) continue;
+    const m = node(T, x);
+    if (m && m.status === 'accepted') { m.status = 'recheck'; k++; }
+  }
+  bump(T);
+  if (k) fx.thread.push({ kind: 'prop', id: n.id, title: n.title, k });
+  else fx.toast = '주장을 고쳤어요. 아래에 확정된 항목은 없어요';
+  return k;
+}
+
+/* ---------- 입력 정리 ---------- */
+function cleanStr(v, max) {
+  if (v == null) return null;
+  if (typeof v !== 'string') v = String(v);
+  return v.length > max ? v.slice(0, max) : v;
+}
+// kind에 없는 키·문자열이 아닌 값·null은 버린다.
+function cleanFields(kind, f) {
+  const out = {};
+  if (!f || typeof f !== 'object') return out;
+  const allowed = SLOTS[kind] || [];
+  for (const k of allowed) {
+    const v = cleanStr(f[k], LIMITS.field);
+    if (v != null) out[k] = v;
+  }
+  return out;
+}
+const sameFields = (kind, a, b) => (SLOTS[kind] || []).every(k => ((a || {})[k] || '') === ((b || {})[k] || ''));
+
+/* ---------- 사람의 판단 (화면 조작 → 서버 코드 → trail.json) ---------- */
+function applyRev(T, fx, n) {
+  const r = n.rev;
+  if (!r) return;
+  const before = { title: n.title, main: n.fields.main || '' };
+  n.title = r.title;
+  n.fields = Object.assign({}, r.fields);
+  delete n.rev;
+  if (r.verdict === 'exclude') { n.status = 'excluded'; logJ(T, '제외', n, '에이전트 제외 후보 승인'); }
+  else {
+    if (n.status === 'recheck') n.status = 'accepted';
+    logJ(T, r.verdict === 'keep' ? '유지' : '수정안 승인', n);
+  }
+  n.prov = Object.assign({}, n.prov, { approvedAt: now() });
+  bump(T);
+  if (n.status !== 'excluded' && isClaim(n) && (before.title !== n.title || before.main !== (n.fields.main || ''))) propagate(T, fx, n);
+}
+
+// 반환: 방금 승인해서 "취소"할 수 있는 노드 id (rev 승인이거나 quiet이면 null)
+function approve(T, fx, id, quiet) {
+  const n = node(T, id);
+  if (!n) return null;
+  if (n.rev) { applyRev(T, fx, n); return null; }
+  let p = node(T, n.parent);
+  while (p && p.status === 'draft') { p.status = 'accepted'; p = node(T, p.parent); }
+  n.status = 'accepted';
+  n.prov = Object.assign({}, n.prov, { approvedAt: now() });
+  logJ(T, '승인', n);
+  bump(T);
+  return quiet ? null : id;
+}
+function undoApprove(T, id) {
+  const n = node(T, id);
+  if (!n || n.status !== 'accepted') return false;
+  n.status = 'draft';
+  T.judgments = T.judgments.filter(j => !(j.t === '승인' && j.id === n.id));
+  bump(T);
+  return true;
+}
+function reject(T, id) {
+  const n = node(T, id);
+  if (!n) return null;
+  if (n.rev) { delete n.rev; logJ(T, '수정안 거절', n); }
+  else { logJ(T, '거절', n); const ids = sub(T, id); T.nodes = T.nodes.filter(x => !ids.has(x.id)); }
+  bump(T);
+  return n.parent;
+}
+function keep(T, id) {
+  const n = node(T, id);
+  if (!n || n.status !== 'recheck') return false;
+  n.status = 'accepted';
+  logJ(T, '유지', n, '사람이 여전히 맞다고 확인');
+  bump(T);
+  return true;
+}
+function exclude(T, id) {
+  const n = node(T, id);
+  if (!n || n.id === 's') return false;
+  n.status = 'excluded';
+  delete n.rev;
+  logJ(T, '제외', n);
+  bump(T);
+  return true;
+}
+function restoreNode(T, id) {
+  const n = node(T, id);
+  if (!n) return false;
+  n.status = 'accepted';
+  logJ(T, '되살림', n);
+  bump(T);
+  return true;
+}
+function approveAll(T, fx) { pending(T).forEach(n => approve(T, fx, n.id, true)); }
+function rejectAll(T) {
+  pending(T).forEach(n => {
+    if (!node(T, n.id)) return;
+    if (n.rev) { delete n.rev; logJ(T, '수정안 거절', n); }
+    else { logJ(T, '거절', n); const ids = sub(T, n.id); T.nodes = T.nodes.filter(x => !ids.has(x.id)); }
+  });
+  bump(T);
+}
+function addDirect(T, pid) {
+  const p = node(T, pid);
+  if (!p || !CHILD[p.kind] || p.status === 'draft' || !alive(T, p)) return null;
+  const k = CHILD[p.kind];
+  const n = mk(uid(k[0]), k, pid, '', {}, { prov: { by: 'human', at: now() } });
+  T.nodes.push(n);
+  logJ(T, '추가', n, `${KIND[k]} · ${short(p.title, 14)} 아래`);
+  bump(T);
+  return n.id;
+}
+// 반환: 삭제 후 선택할 부모 id
+function removeNode(T, id) {
+  const n = node(T, id);
+  if (!n || n.id === 's') return null;
+  logJ(T, '삭제', n);
+  bump(T);
+  const ids = sub(T, id);
+  T.nodes = T.nodes.filter(x => !ids.has(x.id));
+  return n.parent;
+}
+
+// 사람이 제목·내용·지지/반박을 직접 고친다. 서버가 가진 노드와 비교해서 달라진 것만 반영한다.
+function edit(T, fx, id, patch) {
+  const n = node(T, id);
+  if (!n || n.status === 'excluded' || !patch) return false;
+  const title = patch.title != null ? cleanStr(patch.title, LIMITS.title) : n.title;
+  const fields = patch.fields ? cleanFields(n.kind, patch.fields) : n.fields;
+  const stance = n.kind === 'evidence' && STANCES.includes(patch.stance) ? patch.stance : n.stance;
+  if (n.status === 'draft') {
+    n.title = title; n.fields = fields;
+    if (n.kind === 'evidence') n.stance = stance;
+    return true;
+  }
+  const oldTitle = n.title, oldMain = n.fields.main || '';
+  const changedT = title !== oldTitle;
+  const changedF = !sameFields(n.kind, fields, n.fields);
+  const changedS = n.kind === 'evidence' && stance !== n.stance;
+  if (!changedT && !changedF && !changedS) return true;
+  n.title = title; n.fields = fields;
+  if (changedS) { n.stance = stance; logJ(T, '수정', n, `${stance === 'refutes' ? '반박' : '지지'}으로 변경`); bump(T); }
+  if (changedT || changedF) {
+    logJ(T, '수정', n, changedT ? `“${short(oldTitle, 14)}” → “${short(title, 14)}”` : '내용 수정');
+    bump(T);
+    if (isClaim(n) && (changedT || oldMain !== (fields.main || ''))) propagate(T, fx, n);
+  }
+  return true;
+}
+
+function editBrief(T, patch) {
+  BRIEF_KEYS.forEach(k => { if (patch && typeof patch[k] === 'string') T.brief[k] = patch[k].trim().slice(0, LIMITS.field); });
+  T.brief.updated = '사람 편집 · ' + hhmm(now());
+  T.brief.atMut = T.mut;
+}
+
+/* ---------- 엔진 제안 반영 (확정 노드 보호) ---------- */
+// 시안의 agentWrite(). draft는 바로 고치고, accepted·recheck는 받아들이지 않고 rev(제안)로 돌린다.
+function agentWrite(T, id, patch, verdict, note, meta) {
+  const n = node(T, id);
+  if (!n) return false;
+  const fields = cleanFields(n.kind, patch.fields);
+  const title = patch.title != null ? cleanStr(patch.title, LIMITS.title) : null;
+  if (n.status === 'draft') {
+    if (title) n.title = title;
+    Object.assign(n.fields, fields);
+    return true;
+  }
+  const base = n.rev || { title: n.title, fields: clone(n.fields) };
+  n.rev = {
+    title: title || base.title,
+    fields: Object.assign({}, base.fields, fields),
+    verdict: n.status === 'recheck' ? (verdict === 'keep' || verdict === 'exclude' ? verdict : base.verdict || null) : (base.verdict || null),
+    note: cleanStr(note, LIMITS.field) || base.note || '',
+    prov: { by: 'agent', agent: meta.agent, intent: meta.intent, at: now() },
+  };
+  return true;
+}
+
+/* ---------- 근거표 · Brief ---------- */
+function rows(T) {
+  const out = [];
+  order(T).forEach(n => {
+    if (n.kind !== 'evidence' || !alive(T, n) || !(n.status === 'accepted' || n.status === 'recheck')) return;
+    const q = node(T, n.parent);
+    let h = q;
+    while (h && h.kind !== 'hypothesis' && h.parent) h = node(T, h.parent);
+    const top = branchTop(T, n);
+    const hy = h && h.kind === 'hypothesis' ? h : null;
+    out.push({
+      no: out.length + 1, id: n.id, hid: hy ? hy.id : null,
+      cat: top ? top.title : '', claim: hy ? hy.title : (q ? q.title : ''),
+      ev: (n.stance === 'refutes' ? '[반박] ' : '') + (n.title || ''),
+      num: n.fields.num || '', src: n.fields.source || '', link: n.fields.link || '', limit: n.fields.limit || '',
+      st: n.status, stl: n.status === 'accepted' ? '✅ 확보' : '⚠️ 재확인',
+    });
+  });
+  return out;
+}
+
+// 확정 노드만으로 Brief 초안을 만든다 (시안의 updateBrief). 개발용 mock 엔진이 쓴다.
+function draftBrief(T) {
+  const acc = k => T.nodes.filter(n => n.kind === k && n.status === 'accepted' && alive(T, n));
+  const sd = node(T, 's');
+  const R = rows(T);
+  const ps = acc('perspective'), hs = acc('hypothesis');
+  const gs = T.nodes.filter(n => gapOf(T, n)), rc = T.nodes.filter(n => n.status === 'recheck' && alive(T, n));
+  return {
+    title: T.brief.title || sd.title,
+    summary: `${sd.fields.main || sd.title} — 확정된 관점 ${ps.length}개 · 가설 ${hs.length}개 · 근거 ${R.filter(r => r.st === 'accepted').length}건 기준.`,
+    problem: ps.length ? ps.map(p => `${p.title} [${numOf(T, p)}]`).join(' / ') : '확정된 관점이 아직 없어요.',
+    hypothesis: hs.length ? hs.slice(0, 3).map(h => {
+      const rs = R.filter(r => r.hid === h.id && r.st === 'accepted').map(r => r.no);
+      return `${h.title} [${numOf(T, h)}]${rs.length ? ' (근거표 ' + rs.join('·') + '행)' : ' (확정 근거 없음)'}`;
+    }).join('\n') : '확정된 가설이 아직 없어요.',
+    uncertainty: (gs.length || rc.length)
+      ? [gs.length ? '빈 곳: ' + gs.map(n => `${n.title || '제목 없음'} [${numOf(T, n)}] ${gapOf(T, n).text}`).join(' / ') : '',
+        rc.length ? '재확인 필요: ' + rc.map(n => `${n.title} [${numOf(T, n)}]`).join(' / ') : ''].filter(Boolean).join('\n')
+      : '빈 곳과 재확인 항목이 없어요. 반박 근거가 충분한지는 사람이 판단해야 해요.',
+  };
+}
+
+module.exports = {
+  KIND, CHILD, SLOTS, FIELD_KEYS, BRIEF_KEYS, STANCES, LIMITS,
+  clone, now, uid, short, hhmm, mk,
+  node, children, isClaim, isPend, order, alive, liveKids, pending, evidenceUnder, sub, numOf, branchTop,
+  gapOf, counts, gapTargets,
+  logJ, fmtJ, drainJudgments, bump, propagate, cleanStr, cleanFields,
+  applyRev, approve, undoApprove, reject, keep, exclude, restoreNode, approveAll, rejectAll,
+  addDirect, removeNode, edit, editBrief, agentWrite, rows, draftBrief,
+};

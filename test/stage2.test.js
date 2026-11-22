@@ -1,0 +1,215 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { boot, tmpDir, waitFor } = require('./helpers');
+const { applyOps } = require('../server/ops');
+const { sampleNodes } = require('../server/sample');
+
+const T0 = () => ({ nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 });
+const newIt = type => ({ id: 'i-t', type, steps: [], results: [], revs: [], out: {} });
+
+/* ---------- 첫 실행: 직감 한 줄로 시작 ---------- */
+
+test('첫 실행은 예시 데이터가 아니라 빈 프로젝트이고, 엔진 요청은 시작 전에 받지 않는다', async () => {
+  const t = await boot(undefined, { empty: true });
+  try {
+    const st = (await t.get('/api/state')).json;
+    assert.deepEqual(st.trail.nodes, []);
+    assert.deepEqual(st.chat.thread, []);
+    for (const body of [{ type: 'research', target: 's' }, { type: 'free', target: 's', text: 'x' }, { type: 'brief' }, { type: 'research', targets: 'gaps' }]) {
+      const r = await t.post('/api/intents', body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.match(r.json.error, /먼저 직감 한 줄로 시작/);
+    }
+    await t.srv.app.store.flush();
+    const saved = JSON.parse(fs.readFileSync(path.join(t.dir, '.hunchtrail', 'trail.json'), 'utf8'));
+    assert.deepEqual(saved.nodes, []);
+  } finally { await t.srv.close(); }
+});
+
+test('빈 프로젝트도 껐다 켜면 그대로 빈 프로젝트이고, 직감 한 줄을 넣으면 시작된다', async () => {
+  const dir = tmpDir();
+  let t = await boot(dir, { empty: true });
+  await t.srv.close();
+  t = await boot(dir, { empty: true });
+  try {
+    assert.deepEqual((await t.get('/api/state')).json.trail.nodes, []);
+    assert.equal((await t.post('/api/project', { seed: '   ' })).status, 400);
+    const r = await t.post('/api/project', { seed: '가구 단위 의류 통합 관리' });
+    assert.equal(r.status, 200);
+    const st = (await t.get('/api/state')).json;
+    assert.equal(st.trail.nodes.length, 1);
+    assert.equal(st.trail.nodes[0].id, 's');
+    assert.equal(st.chat.thread[0].kind, 'welcome');
+    assert.equal((await t.post('/api/intents', { type: 'free', target: 's', text: '관점을 넓혀줘' })).status, 200);
+    await waitFor(async () => (await t.get('/api/state')).json.chat.intents.every(i => !['queued', 'running'].includes(i.status)));
+  } finally { await t.srv.close(); }
+});
+
+test('예시 데이터는 예시 버튼(sample)으로만 불러온다', async () => {
+  const t = await boot(undefined, { empty: true });
+  try {
+    assert.equal((await t.get('/api/state')).json.trail.nodes.length, 0);
+    assert.equal((await t.post('/api/project', { sample: true })).status, 200);
+    const st = (await t.get('/api/state')).json;
+    assert.ok(st.trail.nodes.some(n => n.id === 'e1'));
+    assert.equal(st.trail.brief.title, '선박 원격 운영 서비스');
+  } finally { await t.srv.close(); }
+});
+
+test('화면 HTML에 시작 화면이 들어 있고 예시 버튼은 하나다', async () => {
+  const t = await boot(undefined, { empty: true });
+  try {
+    const html = (await t.get('/')).buf.toString('utf8');
+    assert.ok(html.includes('id="startScr"') && html.includes('직감 한 줄로 시작'));
+    assert.equal((html.match(/id="resetBtn"/g) || []).length, 1);
+  } finally { await t.srv.close(); }
+});
+
+/* ---------- 제안 일부만 어긋나면 그것만 버린다 ---------- */
+
+test('어긋난 제안만 버리고 나머지는 반영한다. 버린 것은 이유와 함께 남는다', () => {
+  const T = T0();
+  const it = newIt('research');
+  const ops = {
+    create: [
+      { ref: 0, kind: 'question', parent: 'h1', title: '좋은 검증', fields: { main: 'm' } },
+      { ref: 1, kind: 'evidence', parent: null, parentRef: 0, title: '좋은 근거', fields: { main: 'm' }, stance: 'supports' },
+      { ref: 2, kind: 'evidence', parent: 'h1', title: '종류 틀림', fields: {} },                       // 가설 아래 근거 X
+      { ref: 3, kind: 'evidence', parent: null, parentRef: 2, title: '실패한 제안 아래', fields: {} },    // 상위가 못 들어감
+      { ref: 4, kind: 'question', parent: 'nope', title: '없는 위치', fields: {} },
+      { ref: 5, kind: 'question', parent: 'h1', title: '   ', fields: {} },
+      { ref: 6, kind: 'evidence', title: '위치 없음', fields: {} },
+    ],
+    revise: [
+      { id: 'h3', title: '바뀐 제목', fields: {}, verdict: null, note: 'ok' },
+      { id: 'nope', title: 'x', fields: {} },
+      { id: 'h1', title: null, fields: {}, verdict: null },                                           // 바뀌는 게 없음
+      { id: 'e1', title: null, fields: { main: '출동비가 정비 비용의 상당 부분을 차지한다는 예시 데이터' } },  // 같은 값
+    ],
+    brief: { title: 't', summary: 's', problem: 'p', hypothesis: 'h', uncertainty: 'u' },              // 조사 턴에서는 못 받음
+    suggest: 'research',
+  };
+  const r = applyOps(T, it, ops, { agent: 'Test' });
+  assert.equal(r.applied, 3);                         // 좋은 검증 + 좋은 근거 + h3 수정안
+  assert.deepEqual(T.nodes.filter(n => n.status === 'draft').map(n => n.title).sort(), ['좋은 검증', '좋은 근거']);
+  assert.equal(T.nodes.find(n => n.id === 'h3').rev.title, '바뀐 제목');
+  assert.equal(T.nodes.find(n => n.id === 'h3').title, '상시 점검 서비스에 지불 의사가 있다');
+  assert.equal(r.skipped, 10);   // 새 노드 5 + 수정 3 + brief 1 + suggest 1
+  assert.equal(it.rejected.reduce((s, x) => s + x.n, 0), 10);
+  const why = it.rejected.map(x => x.what + ' ' + x.why).join('\n');
+  assert.match(why, /종류 틀림.*가설 아래에는 검증 항목만/);
+  assert.match(why, /실패한 제안 아래.*들어가지 못했어요/);
+  assert.match(why, /없는 위치.*nope.*없어요/);
+  assert.match(why, /제목이 없어요/);
+  assert.match(why, /없는 노드/);
+  assert.match(why, /바뀌는 내용이 없어요/);
+  assert.match(why, /Brief는 \/정리 요청에서만/);
+  assert.match(why, /자유 대화에서만/);
+  assert.equal(T.brief.title, undefined);              // 거절된 brief는 반영되지 않았다
+  assert.equal(it.out.kind, undefined);
+});
+
+test('한 번에 받는 개수를 넘는 제안은 초과분만 버린다', () => {
+  const T = T0();
+  const it = newIt('research');
+  const create = Array.from({ length: 63 }, (_, i) => ({ ref: i, kind: 'question', parent: 'h1', title: 'q' + i, fields: {} }));
+  const r = applyOps(T, it, { create }, { agent: 'Test' });
+  assert.equal(it.results.length, 60);
+  assert.equal(r.skipped, 3);
+  assert.equal(it.rejected[0].n, 3);
+});
+
+test('재확인 노드의 verdict만 바뀌어도(내용 변경 없음) 제안으로 받는다', () => {
+  const T = T0();
+  T.nodes.find(n => n.id === 'e1').status = 'recheck';
+  const it = newIt('research');
+  const r = applyOps(T, it, { revise: [{ id: 'e1', title: null, fields: {}, verdict: 'keep', note: '유지' }] }, { agent: 'Test' });
+  assert.equal(r.applied, 1);
+  assert.equal(T.nodes.find(n => n.id === 'e1').rev.verdict, 'keep');
+});
+
+function fakeEngine(ops) {
+  return () => ({
+    capabilities: { schema: true },
+    async open() { return { sessionId: 'fake-1', resumed: false }; },
+    async send(_sid, _req, onEvent) { onEvent({ kind: 'think', text: '가짜 엔진' }); return { status: 'completed', finalText: '```json\n' + JSON.stringify(ops) + '\n```', files: [] }; },
+    cancel() {}, async close() {},
+  });
+}
+const settled = async (t, id) => waitFor(async () => { const i = (await t.get('/api/state')).json.chat.intents.find(x => x.id === id); return i && !['queued', 'running'].includes(i.status) ? i : null; });
+
+test('요청 하나 안에서 일부만 어긋나면 상태는 review이고, 넣지 못한 이유가 대화 데이터에 실린다', async () => {
+  const ops = { reply: '두 개 제안', create: [
+    { ref: 0, kind: 'question', parent: 'h1', title: '들어가는 검증', fields: { main: 'm' } },
+    { ref: 1, kind: 'evidence', parent: 'h1', title: '못 들어가는 근거', fields: {} },
+  ], revise: [], brief: null, suggest: null };
+  const t = await boot(undefined, { factories: { mock: fakeEngine(ops) } });
+  try {
+    const r = await t.post('/api/intents', { type: 'research', target: 'h1' });
+    const it = await settled(t, r.json.id);
+    assert.equal(it.status, 'review');
+    assert.equal(it.results.length, 1);
+    assert.equal(it.rejected.length, 1);
+    assert.match(it.rejected[0].why, /가설 아래에는 검증 항목만/);
+    const st = (await t.get('/api/state')).json;
+    assert.ok(st.trail.nodes.some(n => n.title === '들어가는 검증' && n.status === 'draft'));
+    assert.ok(!st.trail.nodes.some(n => n.title === '못 들어가는 근거'));
+    // 화면 코드가 이 필드를 "제안 N개는 넣지 못했어요"로 그린다
+    const html = (await t.get('/')).buf.toString('utf8');
+    assert.ok(html.includes('제안 ${tot}개는 넣지 못했어요'));
+  } finally { await t.srv.close(); }
+});
+
+test('제안이 전부 어긋나면 failed로 표시하되 이유는 남는다', async () => {
+  const ops = { reply: '', create: [{ ref: 0, kind: 'evidence', parent: 'h1', title: 'x', fields: {} }, { ref: 1, kind: 'evidence', parent: 'nope', title: 'y', fields: {} }], revise: [], brief: null, suggest: null };
+  const t = await boot(undefined, { factories: { mock: fakeEngine(ops) } });
+  try {
+    const r = await t.post('/api/intents', { type: 'research', target: 'h1' });
+    const it = await settled(t, r.json.id);
+    assert.equal(it.status, 'failed');
+    assert.equal(it.error, '제안 2개를 모두 넣지 못했어요');
+    assert.equal(it.rejected.length, 2);
+  } finally { await t.srv.close(); }
+});
+
+test('엔진 응답이 JSON이 아니면 통째로 실패하고 원문을 남긴다', async () => {
+  const t = await boot(undefined, { factories: { mock: () => ({ capabilities: {}, async open() { return { sessionId: 'f' }; }, async send() { return { status: 'completed', finalText: '죄송하지만 JSON이 아니에요', files: [] }; }, cancel() {}, async close() {} }) } });
+  try {
+    const r = await t.post('/api/intents', { type: 'research', target: 'h1' });
+    const it = await settled(t, r.json.id);
+    assert.equal(it.status, 'failed');
+    assert.match(it.error, /제안을 읽지 못했어요/);
+    assert.match(it.raw, /죄송하지만/);
+  } finally { await t.srv.close(); }
+});
+
+/* ---------- 실제 prompts/ ---------- */
+
+test('실제 prompts/ 문구가 규칙대로 payload에 실린다', async () => {
+  const t = await boot(undefined, { promptsDir: undefined });
+  try {
+    const run = async body => { const r = await t.post('/api/intents', body); return settled(t, r.json.id); };
+    const research = await run({ type: 'research', target: 'q2' });
+    assert.equal(research.status !== 'failed', true, research.error);
+    const P = research.payload;
+    assert.ok(P.startsWith('[trail 약속]'));
+    assert.ok(P.includes('이 파일은 읽기만 한다'));
+    assert.ok(P.includes('[/조사 · 근거 규칙]') && P.includes('10. 근거가 부족하면'));
+    assert.ok(P.indexOf('[/조사 · 근거 규칙]') < P.indexOf('[대상] Q2'));
+    assert.ok(!P.includes('[/정리'));
+
+    const free = await run({ type: 'free', target: 'p1', text: '말만' });
+    assert.ok(free.payload.includes('[trail 약속]') && !free.payload.includes('근거 규칙'));       // 자유 대화에는 근거 규칙이 없다
+
+    const brief = await run({ type: 'brief' });
+    assert.ok(brief.payload.includes('[/정리 · Brief·근거표 규칙]') && brief.payload.includes('금지 주장'));
+    assert.ok(!brief.payload.includes('근거 규칙]'));
+
+    const ppt = await run({ type: 'ppt', target: 's' });
+    assert.ok(ppt.payload.includes('LG전자 내부 임원 보고 장표로, 깔끔하게 양식에 맞게. Brief와 근거표 내용을 전부 포함해서 마이그레이션만 해줘.'));
+    assert.ok(!ppt.payload.includes('[요청]'));
+  } finally { await t.srv.close(); }
+});

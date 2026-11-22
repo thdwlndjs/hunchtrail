@@ -1,0 +1,15 @@
+{
+  "name": "hunchtrail",
+  "version": "0.1.0",
+  "description": "사업 기회를 탐색하면서 주장(가설)과 근거의 정합성을 유지해주는 화면",
+  "bin": { "hunchtrail": "bin/hunchtrail.js" },
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node bin/hunchtrail.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": { "node": ">=20" },
+  "files": ["bin", "server", "public", "prompts"],
+  "license": "UNLICENSED",
+  "private": true
+}
