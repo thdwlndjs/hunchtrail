@@ -14,9 +14,9 @@ const { buildXlsx } = require('./xlsx');
 const prompts = require('./prompts');
 const { OPS_SCHEMA, parseOps, applyOps } = require('./ops');
 const { createMock } = require('./engines/mock');
-const { sampleNodes, sampleBrief } = require('./sample');
+const { sampleNodes, sampleBrief, emptyBrief } = require('./sample');
+const { TYPES, buildPayload, trailSummary } = require('./payload');
 
-const TYPES = { research: { label: '/조사' }, brief: { label: '/정리' }, free: { label: '대화' }, ppt: { label: 'PPT로 받기' } };
 
 // 엔진 표. 5-1에서는 mock만 연결되어 있다 (Codex는 5-2).
 const ENGINES = {
@@ -63,7 +63,7 @@ class App extends EventEmitter {
     return { trail: this.trailView(), chat: this.chatView(), engine: this.engineView() };
   }
   // boot·rev·seq: 화면이 오래된 상태로 새 상태를 덮어쓰지 않게 하는 순서표. 서버가 다시 켜지면 boot가 바뀐다.
-  trailView() { const T = this.T; return { boot: this.boot, rev: this.store.rev, nodes: T.nodes, brief: T.brief, judgments: T.judgments, mut: T.mut }; }
+  trailView() { const T = this.T; return { boot: this.boot, rev: this.store.rev, nodes: T.nodes, brief: T.brief, briefSections: core.BRIEF_SECTIONS, judgments: T.judgments, mut: T.mut }; }
   chatView() { return { boot: this.boot, seq: this.chatSeq, thread: this.chat.thread, intents: this.chat.intents }; }
   engineView() {
     const s = this.session;
@@ -312,7 +312,7 @@ class App extends EventEmitter {
       delivered = true;
       const res = await ad.send(s.sessionId, {
         text: it.payload, schema: ad.capabilities && ad.capabilities.schema ? OPS_SCHEMA : null,
-        meta: { type: it.type, targetId: it.target, request: it.text, trailFile: this.store.file.trail },
+        meta: { type: it.type, targetId: it.target, request: it.text },
       }, onEvent);
       if (!this.chat.intents.includes(it)) return;    // 그사이 프로젝트가 새로 시작됐다
       if (res.status === 'cancelled' || it.cancel) {
@@ -407,7 +407,7 @@ class App extends EventEmitter {
       if (!v) throw new ActionError('직감 한 줄을 적어주세요');
       this.store.T = {
         nodes: [core.mk('s', 'seed', null, core.short(v, 28), { main: v })],
-        brief: { title: core.short(v, 28), summary: '아직 정리 전이에요. /정리를 실행하면 확정된 노드로 채워져요.', problem: '—', hypothesis: '—', uncertainty: '—', updated: '', atMut: 0 },
+        brief: Object.assign(emptyBrief(), { title: core.short(v, 28) }),
         judgments: [], mut: 0,
       };
     }
@@ -439,37 +439,6 @@ class App extends EventEmitter {
     this.store.close();
     if (this.adapter) { try { await this.adapter.close(); } catch (_) { /* 무시 */ } }
   }
-}
-
-/* ---------- payload 조립 (순서는 시안의 buildPayload) ---------- */
-function trailSummary(T) {
-  const a = T.nodes.filter(n => n.status === 'accepted' && core.alive(T, n)).length;
-  const { g, r } = core.counts(T);
-  return `[새 세션 · trail 요약] 확정 ${a}개 · 빈 곳 ${g}개 · 재확인 ${r}개. 전체 상태는 .hunchtrail/trail.json에서 읽는다.`;
-}
-
-function briefTarget(T) {
-  const R = core.rows(T);
-  const lines = ['[대상] 근거표 (행 번호는 코드가 정했다. 수치를 인용할 때 이 번호를 그대로 붙인다)',
-    '번호 | 구분 | 입증할 내용 | 근거 | 수치 | 출처·연도 | 연결 | 한계 | 상태',
-    ...(R.length ? R.map(r => [r.no, r.cat, r.claim, r.ev, r.num, r.src, r.link, r.limit, r.stl].map(v => String(v || '').replace(/\s*\n\s*/g, ' ')).join(' | ')) : ['(확정·재확인 근거 없음)'])];
-  const gs = T.nodes.filter(n => core.gapOf(T, n)), rc = T.nodes.filter(n => n.status === 'recheck' && core.alive(T, n));
-  lines.push('', '빈 곳(핵심 불확실성에 넣는다): ' + (gs.length ? gs.map(n => `${n.title || '제목 없음'} [${core.numOf(T, n)}] ${core.gapOf(T, n).text}`).join(' / ') : '없음'));
-  lines.push('재확인 필요(핵심 불확실성에 넣는다): ' + (rc.length ? rc.map(n => `${n.title} [${core.numOf(T, n)}]`).join(' / ') : '없음'));
-  return lines.join('\n');
-}
-
-function buildPayload({ T, it, js, prompts: P, xlsxPath }) {
-  const t = core.node(T, it.target);
-  const parts = [P.always];
-  if (P[it.type]) parts.push(P[it.type]);
-  if (it.withSummary) parts.push(trailSummary(T));
-  if (js && js.length) parts.push('[지난 턴 이후 사람의 판단]\n' + js.map(j => '- ' + core.fmtJ(j)).join('\n'));
-  if ((it.type === 'research' || it.type === 'free') && t) parts.push(`[대상] ${t.id.toUpperCase()} · ${core.KIND[t.kind]} · ${t.title}${t.status === 'recheck' ? ' (재확인 필요)' : ''}`);
-  if (it.type === 'brief') parts.push(briefTarget(T));
-  if (it.type === 'ppt') parts.push(`[대상] 근거표·Brief 엑셀: ${xlsxPath}`);
-  if (it.type !== 'ppt') parts.push(`[요청] ${it.text || TYPES[it.type].label}`);   // PPT는 ppt.md의 한 줄이 요청이다
-  return parts.join('\n\n');
 }
 
 module.exports = { App, ActionError, buildPayload, trailSummary, ENGINES, TYPES };

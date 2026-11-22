@@ -368,12 +368,8 @@
             <div class="pacts"><button class="sbtn" id="briefEditBtn">직접 편집</button><button class="sbtn" id="bCopy">복사</button><button class="sbtn dark" id="briefAgent">✧ 다시 정리</button><button class="sbtn" id="bXlsx">엑셀로 받기</button><button class="sbtn" id="bPpt">PPT로 받기</button></div></div>
           <div class="props"><span class="pr"><b>정리 시점</b><span id="bWhen"></span></span><span class="pr"><b>상태</b><span id="bChg"></span></span><span class="pr"><b>기준</b>확정 노드만 인용</span><span class="pr"><b>인용 근거</b><span id="bRows"></span></span></div>
           <div class="pbody doc">
-            <div id="briefRead">
-              <h3>기회 요약</h3><p id="bSummary"></p><h3>고객 문제</h3><p id="bProblem"></p>
-              <h3>핵심 가설</h3><p id="bHypothesis"></p><h3>핵심 불확실성</h3><p id="bUncertainty"></p>
-              <p class="pnote">임원 보고 엘리베이터 피치 · 빈 곳과 재확인 항목은 핵심 불확실성에 들어갑니다.</p>
-            </div>
-            <form id="briefEdit" class="bedit" hidden><input id="eTitle"><textarea id="eSummary" rows="3"></textarea><textarea id="eProblem" rows="3"></textarea><textarea id="eHypothesis" rows="3"></textarea><textarea id="eUncertainty" rows="3"></textarea>
+            <div id="briefRead"></div>
+            <form id="briefEdit" class="bedit" hidden><input id="eTitle" aria-label="제목"><div id="eFields"></div>
               <div style="display:flex;gap:8px"><button type="submit" class="sbtn dark">저장</button><button type="button" class="sbtn" id="briefCancel">취소</button></div></form>
           </div>
         </div>
@@ -416,7 +412,7 @@ const uid=p=>p+'-'+Date.now().toString(36).slice(-4)+Math.random().toString(36).
 const short=(t,n)=>{n=n||16;t=t||'';return t.length>n?t.slice(0,n)+'…':t};
 /* ---------- 상태는 서버가 쥔다. 화면은 받은 것을 그대로 그린다 ---------- */
 const nodes=[];
-let brief={title:'',summary:'',problem:'',hypothesis:'',uncertainty:'',updated:'',atMut:0};
+let brief={title:'',s:[],pitch:'',updated:'',atMut:0},briefSections=[];
 let intents=[],thread=[],judgments=[],mut=0;
 let conn='mock',session=1,freshSession=false,engineInfo={status:'ready',available:[],table:{}};
 let selected=null;
@@ -453,7 +449,7 @@ function mergeNodes(inc){const old=new Map(nodes.map(n=>[n.id,n]));
 function applyTrail(t){
   if(t.boot!==bootT){bootT=t.boot;revT=-1}
   if(t.rev<revT)return;revT=t.rev;
-  mergeNodes(t.nodes);brief=t.brief;judgments=t.judgments;mut=t.mut;
+  mergeNodes(t.nodes);brief=t.brief;briefSections=t.briefSections||briefSections;judgments=t.judgments;mut=t.mut;
   if(selected&&!node(selected)){selected=null;panelOpen=false}
   renderAll();
   if(!havePaint&&node('s')){havePaint=true;setTimeout(()=>fitAll(false),0)}}
@@ -669,7 +665,7 @@ function parseSlash(v){v=(v||'').trim();const m=v.match(/^(\/\S+)\s*([\s\S]*)$/)
 /* ---------- Brief · 근거표 ---------- */
 function rows(){const out=[];order().forEach(n=>{if(n.kind!=='evidence'||!alive(n)||!(n.status==='accepted'||n.status==='recheck'))return;const q=node(n.parent);let h=q;while(h&&h.kind!=='hypothesis'&&h.parent)h=node(h.parent);const top=branchTop(n);const hy=h&&h.kind==='hypothesis'?h:null;
   out.push({no:out.length+1,id:n.id,hid:hy?hy.id:null,cat:top?top.title:'',claim:hy?hy.title:(q?q.title:''),ev:(n.stance==='refutes'?'[반박] ':'')+(n.title||''),num:n.fields.num||'',src:n.fields.source||'',link:n.fields.link||'',limit:n.fields.limit||'',st:n.status,stl:n.status==='accepted'?'✅ 확보':'⚠️ 재확인'})});return out}
-function briefText(){return `${brief.title}\n\n[기회 요약]\n${brief.summary}\n\n[고객 문제]\n${brief.problem}\n\n[핵심 가설]\n${brief.hypothesis}\n\n[핵심 불확실성]\n${brief.uncertainty}`}
+function briefText(){const sec=briefSections.map((x,i)=>`[${x.n} ${x.label}]\n${(brief.s&&brief.s[i])||'—'}`).join('\n\n');return `${brief.title}\n\n${sec}\n\n[엘리베이터 피치]\n${brief.pitch||'—'}`}
 function copyBrief(){const t=briefText();try{navigator.clipboard.writeText(t).then(()=>toast('Brief를 복사했어요'),()=>toast('복사하지 못했어요'))}catch(_){toast('복사하지 못했어요')}}
 /* 엑셀은 클라이언트가 바로 만든다 (의존성 없는 최소 xlsx) */
 /* PPT는 엔진이 만든다 */
@@ -729,8 +725,18 @@ function setFilter(f){filter=f;document.querySelectorAll('#filterSeg button').fo
 function fillProps(p){const ch=mut-(brief.atMut||0);$(p+'When').textContent=brief.updated?brief.updated.replace(/^.*· /,''):'정리 전';const c=$(p+'Chg');
   if(!brief.updated){c.className='warn';c.textContent='아직 /정리 전'}else if(ch>0){c.className='warn';c.textContent=`정리 이후 변경 ${ch}개`}else{c.className='';c.textContent='최신'}
   const R=rows();$(p+'Rows').textContent=p==='t'?`${R.length}개`:`${R.filter(r=>r.st==='accepted').length}건`}
-function drawBrief(){[['Title','title'],['Summary','summary'],['Problem','problem'],['Hypothesis','hypothesis'],['Uncertainty','uncertainty']].forEach(([i,k])=>{$('b'+i).textContent=brief[k]||'';if(document.activeElement!==$('e'+i))$('e'+i).value=brief[k]||''});
-  $('bTitle').title=brief.title||'';fillProps('b')}
+function drawBrief(){
+  $('bTitle').textContent=brief.title||'';$('bTitle').title=brief.title||'';
+  if(document.activeElement!==$('eTitle'))$('eTitle').value=brief.title||'';
+  const R=$('briefRead');R.replaceChildren();
+  if(!brief.updated)R.append(el('p','pnote','아직 정리 전이에요. ✧ 다시 정리를 누르면 확정된 노드로 채워져요.'));
+  briefSections.forEach((x,i)=>{R.append(el('h3',null,x.n+' '+x.label),el('p',null,(brief.s&&brief.s[i])||'—'))});
+  R.append(el('h3',null,'엘리베이터 피치'),el('p',null,brief.pitch||'—'),el('p','pnote','빈 곳과 재확인 항목은 ⑥ 시장성 판단의 미확인 사항에 들어갑니다.'));
+  const F=$('eFields');
+  if(F.children.length!==briefSections.length+1){F.replaceChildren();[...briefSections.map((x,i)=>[x.n+' '+x.label,'eS'+i]),['엘리베이터 피치','ePitch']].forEach(([lab,id])=>{const l=el('label',null,lab);l.htmlFor=id;l.style.cssText='display:block;font-size:13px;font-weight:600;margin:0 0 4px';const t=el('textarea');t.id=id;t.rows=3;F.append(l,t)})}
+  briefSections.forEach((x,i)=>{const t=$('eS'+i);if(t&&document.activeElement!==t)t.value=(brief.s&&brief.s[i])||''});
+  const pt=$('ePitch');if(pt&&document.activeElement!==pt)pt.value=brief.pitch||'';
+  fillProps('b')}
 function drawTable(){fillProps('t');
   const tb=$('evRows');tb.replaceChildren();const R=rows();if(!R.length){const tr=el('tr');const td=el('td',null,'아직 확정된 근거가 없어요. /조사로 근거를 찾고 승인하세요.');td.colSpan=9;td.style.color='var(--muted)';tr.append(td);tb.append(tr)}
   R.forEach(r=>{const tr=el('tr','click');[r.no,r.cat,r.claim,r.ev,r.num,r.src,r.link,r.limit].forEach(v=>tr.append(el('td',null,String(v))));const st=el('td','st');st.append(el('span','tag '+(r.st==='accepted'?'ok':'am'),r.stl));tr.append(st);tr.addEventListener('click',()=>select(r.id));tb.append(tr)})}
@@ -792,7 +798,7 @@ $('bCopy').addEventListener('click',copyBrief);$('bXlsx').addEventListener('clic
 $('tAgent').addEventListener('click',()=>createIntent('brief','s',''));$('tXlsx').addEventListener('click',exportXlsx);$('tPpt').addEventListener('click',exportPpt);
 const be=on=>{$('briefEdit').hidden=!on;$('briefRead').hidden=on;$('briefEditBtn').disabled=on;if(!on)drawBrief()};
 $('briefEditBtn').addEventListener('click',()=>be(true));$('briefCancel').addEventListener('click',()=>be(false));
-$('briefEdit').addEventListener('submit',e=>{e.preventDefault();const patch={};[['Title','title'],['Summary','summary'],['Problem','problem'],['Hypothesis','hypothesis'],['Uncertainty','uncertainty']].forEach(([i,k])=>patch[k]=$('e'+i).value);act('editBrief',null,{patch}).then(j=>{if(j)be(false)})});
+$('briefEdit').addEventListener('submit',e=>{e.preventDefault();const patch={title:$('eTitle').value,s:briefSections.map((x,i)=>$('eS'+i).value),pitch:$('ePitch').value};act('editBrief',null,{patch}).then(j=>{if(j)be(false)})});
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){if(!$('agentMenu').hidden){$('agentMenu').hidden=true;return}if(plusOpen){plusOpen=false;drawCanvas();return}if(batchOpen){batchOpen=false;renderBar();return}if(panelOpen&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){panelOpen=false;renderAll();return}}
   const t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'))return;if(e.metaKey||e.ctrlKey||e.altKey)return;

@@ -2,11 +2,11 @@
 /*
  * 개발용 가짜 엔진. 시안의 gen()을 "최종 응답 JSON(ops)을 내는 엔진"으로 바꾼 것이다.
  * 서버와 화면을 Codex 없이 시험하는 용도라서 화면의 엔진 메뉴에는 넣지 않는다.
- * 진짜 엔진처럼 trail.json을 디스크에서 읽고(턴 시작 시점), 파일은 쓰지 않는다.
+ * 상태는 payload에 실린 노드 줄에서만 읽는다. trail.json을 읽지 않는다 (엔진이 파일을 못 읽어도 돌아야 하는지 확인하는 용도).
  */
 
-const fs = require('fs');
 const core = require('../core');
+const { parseNodes } = require('../payload');
 const { SLOTS } = core;
 
 const FILL = {
@@ -31,7 +31,7 @@ function evSpec(parent, stance, parentRef) {
       main: sup ? '(시뮬레이션) 대상 주장을 지지하는 자료 요약' : '(시뮬레이션) 대상 주장이 성립하지 않는 사례 요약',
       num: sup ? '(시뮬레이션) 응답자 300명 중 60%' : '(시뮬레이션) 5곳 중 2곳 도입 중단',
       source: '시뮬레이션 출처(실제 조사 아님) · 2025',
-      link: sup ? '(시뮬레이션) 위 주장의 핵심 가정을 직접 보여줌' : '(시뮬레이션) 위 주장이 깨지는 조건을 보여줌',
+      link: sup ? '① (시뮬레이션) 위 주장의 핵심 가정을 직접 보여줌' : '⑤ (시뮬레이션) 위 주장이 깨지는 조건을 보여줌',
       limit: '(시뮬레이션) 표본·지역 한정',
     },
   };
@@ -111,7 +111,7 @@ function steps(type, T, t, meta, ops) {
   const out = [];
   if (type === 'research') out.push(`trail.json에서 ‘${core.short(t.title, 14)}’ 주변을 읽었어요`, '지지·반박 양쪽 자료를 검색했어요 (시뮬레이션)');
   else if (type === 'brief') out.push('확정 노드만 읽고 Brief를 다시 쓰는 중');
-  else if (type === 'ppt') out.push(`Brief와 근거표 ${core.rows(T).length}행을 읽었어요`, '(시뮬레이션) mock 엔진은 PPT를 만들지 않아요');
+  else if (type === 'ppt') out.push('엑셀 경로를 읽었어요', '(시뮬레이션) mock 엔진은 PPT를 만들지 않아요');
   else out.push('자유 대화 · 근거 규칙 없음');
   if (type === 'research' && !ops.create.length && !ops.revise.length) out.push('채울 곳이 없어요');
   return out;
@@ -165,12 +165,9 @@ function createMock(opts) {
       cancelled.delete(sid);
       const meta = req.meta || {};
       const emit = async text => { onEvent({ kind: 'think', text }); if (delay) await sleep(delay); };
-      let T;
-      try {
-        const trail = JSON.parse(fs.readFileSync(meta.trailFile, 'utf8'));
-        T = { nodes: trail.nodes, brief: trail.brief, judgments: [], mut: trail.mut || 0 };
-      } catch (e) { return { status: 'failed', finalText: '', files: [], error: 'trail.json을 읽지 못했어요: ' + e.message }; }
+      const T = { nodes: parseNodes(req.text), brief: {}, judgments: [], mut: 0 };
       const t = core.node(T, meta.targetId) || core.node(T, 's');
+      if (!t && meta.type !== 'ppt') return { status: 'failed', finalText: '', files: [], error: 'payload에서 대상 노드를 찾지 못했어요' };
       const ops = makeOps(T, meta);
       await emit('trail 약속과 요청을 읽었어요');
       for (const s of steps(meta.type, T, t, meta, ops)) {

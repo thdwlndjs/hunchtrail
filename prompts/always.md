@@ -6,6 +6,6 @@
   - reply: 대화에 보일 한두 문장
   - create: 새 노드. ref, kind, parent(기존 id) 또는 parentRef(같은 응답의 ref), title, fields, stance(supports|refutes, 근거일 때)
   - revise: 기존 노드 변경 제안. id, title, fields, verdict(keep|exclude|null, recheck 노드에만), note
-  - brief: /정리 턴에서만
+  - brief: /정리 턴에서만. { sections: [① ~ ⑦ 순서의 문자열 7개], pitch: 엘리베이터 피치 }
   - suggest: 근거를 찾아야 하는 요청이면 "research", 아니면 null
 - 확정된 노드는 사람이 승인해야 바뀐다. revise는 제안일 뿐이다.

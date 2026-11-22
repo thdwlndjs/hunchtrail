@@ -79,8 +79,10 @@ function buildXlsx(R, brief) {
     CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
   const s1 = [['#', '구분', '입증할 내용', '근거', '수치', '출처·연도', '연결', '한계', '상태'],
     ...R.map(r => [r.no, r.cat, r.claim, r.ev, r.num, r.src, r.link, r.limit, r.stl])];
-  const s2 = [['항목', '내용'], ['제목', brief.title], ['기회 요약', brief.summary], ['고객 문제', brief.problem],
-    ['핵심 가설', brief.hypothesis], ['핵심 불확실성', brief.uncertainty], ['정리 시점', brief.updated || '정리 전']];
+  const sec = require('./core').BRIEF_SECTIONS;
+  const s2 = [['항목', '내용'], ['제목', brief.title],
+    ...sec.map((x, i) => [`${x.n} ${x.label}`, (brief.s || [])[i] || '']),
+    ['엘리베이터 피치', brief.pitch || ''], ['정리 시점', brief.updated || '정리 전']];
   return zipStore([
     { name: '[Content_Types].xml', data: X + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${CT}.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="${CT}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/></Types>` },
     { name: '_rels/.rels', data: X + `<Relationships xmlns="${PR}"><Relationship Id="rId1" Type="${RS}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },

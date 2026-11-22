@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { emptyBrief } = require('./sample');
+const { normalizeBrief } = require('./core');
 
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -47,7 +48,7 @@ class Store {
       if (!Array.isArray(trail.nodes) || (trail.nodes.length && !trail.nodes.some(n => n && n.id === 's'))) {
         throw new StoreError(`${this.file.trail} 형식이 맞지 않아요. 출발 노드('s')가 없어요. 파일을 고치거나 옮긴 뒤 다시 실행하세요.`);
       }
-      this.T = { nodes: trail.nodes, brief: trail.brief || emptyBrief(), judgments: Array.isArray(trail.judgments) ? trail.judgments : [], mut: Number(trail.mut) || 0 };
+      this.T = { nodes: trail.nodes, brief: normalizeBrief(trail.brief || emptyBrief()), judgments: Array.isArray(trail.judgments) ? trail.judgments : [], mut: Number(trail.mut) || 0 };
       this.rev = Number(trail.rev) || 0;
     } else {
       this.T = { nodes: [], brief: emptyBrief(), judgments: [], mut: 0 };

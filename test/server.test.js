@@ -185,11 +185,12 @@ test('/정리: Brief가 확정 노드 기준으로 갱신되고 payload에 근�
     assert.equal(it.status, 'done');
     const st = (await t.get('/api/state')).json;
     assert.match(st.trail.brief.updated, /^정리 · /);
-    assert.match(st.trail.brief.summary, /확정된 관점 3개/);
+    assert.equal(st.trail.brief.s.length, 7);
+    assert.match(st.trail.brief.pitch, /확정된 관점 3개/);
     assert.equal(st.trail.brief.atMut, st.trail.mut);            // 정리 직후에는 "정리 이후 변경 0개"
     assert.ok(it.payload.includes('[대상] 근거표'));
     assert.ok(it.payload.includes('예시: 선박관리사 정비 계약 구조'));
-    assert.ok(it.payload.includes('빈 곳(핵심 불확실성에 넣는다)'));
+    assert.ok(it.payload.includes('빈 곳(⑥ 시장성 판단의 미확인 사항에 넣는다)'));
     assert.ok(!it.payload.includes('[요청] ') || it.payload.includes('[요청] /정리'));
   } finally { await t.srv.close(); }
 });
@@ -218,7 +219,7 @@ test('엑셀 내려받기: 시트 두 개짜리 xlsx를 받는다', async () => 
     const s = r.buf.toString('utf8');
     assert.ok(s.includes('xl/worksheets/sheet1.xml') && s.includes('xl/worksheets/sheet2.xml'));
     assert.ok(s.includes('예시: 선박관리사 정비 계약 구조'));
-    assert.ok(s.includes('핵심 불확실성'));
+    assert.ok(s.includes('엘리베이터 피치') && s.includes('⑦ LG전자 진입 기회'));
   } finally { await t.srv.close(); }
 });
 
@@ -334,11 +335,11 @@ test('payload 순서: 약속 → 규칙 → 요약 → 판단 → 대상 → 요
   const it = { type: 'research', target: 'q2', text: '찾아줘', withSummary: true };
   const P = { always: 'A', research: 'R' };
   const out = buildPayload({ T, it, js: [{ t: '승인', id: 'e1', label: 'E1 x', detail: '' }], prompts: P });
-  const idx = ['A', 'R', '[새 세션 · trail 요약]', '[지난 턴 이후 사람의 판단]', '[대상] Q2', '[요청] 찾아줘'].map(s => out.indexOf(s));
+  const idx = ['A', 'R', '[새 세션 · trail 요약]', '[지난 턴 이후 사람의 판단]', '[대상] q2', '[요청] 찾아줘'].map(s => out.indexOf(s));
   assert.ok(idx.every(i => i >= 0), JSON.stringify(idx));
   assert.deepEqual([...idx].sort((a, b) => a - b), idx);
   const free = buildPayload({ T, it: { type: 'free', target: 'q2', text: '말', withSummary: false }, js: [], prompts: { always: 'A' } });
-  assert.ok(!free.includes('근거 규칙'));
+  assert.ok(!free.includes('R'));        // 자유 대화에는 명령 규칙이 없다
 });
 
 test('빈 곳 판정·rows는 시안과 같은 기준이다', () => {

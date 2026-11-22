@@ -5,7 +5,7 @@
  */
 
 const core = require('./core');
-const { CHILD, FIELD_KEYS, BRIEF_KEYS, STANCES } = core;
+const { CHILD, FIELD_KEYS, BRIEF_SECTIONS, STANCES } = core;
 
 const MAX_CREATE = 60, MAX_REVISE = 60;
 
@@ -45,8 +45,11 @@ const OPS_SCHEMA = {
     },
     brief: {
       anyOf: [{ type: 'null' }, {
-        type: 'object', additionalProperties: false, required: BRIEF_KEYS,
-        properties: Object.fromEntries(BRIEF_KEYS.map(k => [k, { type: 'string' }])),
+        type: 'object', additionalProperties: false, required: ['sections', 'pitch'],
+        properties: {
+          sections: { type: 'array', items: { type: 'string' }, description: '결과 칸 ①~⑦를 이 순서대로 정확히 7개의 문자열로. 근거 없는 칸은 "확인 가능한 정량 근거 없음".' },
+          pitch: { type: 'string', description: '엘리베이터 피치' },
+        },
       }],
     },
     suggest: { type: ['string', 'null'], enum: ['research', null] },
@@ -151,13 +154,24 @@ function applyOps(T, it, ops, meta) {
   if (it.results.length || it.revs.length) core.bump(T);
 
   if (ops.brief != null && it.type !== 'brief') reject('brief', 'Brief는 /정리 요청에서만 받아요');
-  else if (it.type === 'brief' && ops.brief && typeof ops.brief === 'object') {
-    for (const k of BRIEF_KEYS) if (typeof ops.brief[k] === 'string') T.brief[k] = ops.brief[k].slice(0, core.LIMITS.field);
-    T.brief.updated = '정리 · ' + core.hhmm(core.now());
-    T.brief.atMut = T.mut;
-    const { g, r } = core.counts(T);
-    it.out = { kind: 'brief', g, r };
-    it.steps.push('Brief와 근거표를 갱신했어요');
+  else if (it.type === 'brief' && ops.brief != null) {
+    // ①~⑦ 일곱 칸과 피치가 모두 문자열로 와야 받는다. 하나라도 어긋나면 Brief 제안 하나를 통째로 버린다 (이전 Brief가 그대로 남는다)
+    const b = ops.brief;
+    const secs = b && typeof b === 'object' ? b.sections : null;
+    if (!Array.isArray(secs) || secs.length !== BRIEF_SECTIONS.length || secs.some(v => typeof v !== 'string')) {
+      reject('brief', `sections는 ①~⑦ 순서의 문자열 ${BRIEF_SECTIONS.length}개여야 해요${Array.isArray(secs) ? ` (받은 개수: ${secs.length})` : ''}`);
+    } else if (typeof b.pitch !== 'string') {
+      reject('brief', 'pitch(엘리베이터 피치)가 문자열이 아니에요');
+    } else {
+      const nb = T.brief = core.normalizeBrief(T.brief);
+      nb.s = secs.map(v => v.slice(0, core.LIMITS.field));
+      nb.pitch = b.pitch.slice(0, core.LIMITS.field);
+      nb.updated = '정리 · ' + core.hhmm(core.now());
+      nb.atMut = T.mut;
+      const { g, r } = core.counts(T);
+      it.out = { kind: 'brief', g, r };
+      it.steps.push('Brief와 근거표를 갱신했어요');
+    }
   }
   if (ops.suggest != null && it.type !== 'free') reject('suggest', '"/조사로 찾을까요?" 안내는 자유 대화에서만 받아요');
   else if (it.type === 'free') {

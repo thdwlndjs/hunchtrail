@@ -89,7 +89,7 @@ test('어긋난 제안만 버리고 나머지는 반영한다. 버린 것은 이
       { id: 'h1', title: null, fields: {}, verdict: null },                                           // 바뀌는 게 없음
       { id: 'e1', title: null, fields: { main: '출동비가 정비 비용의 상당 부분을 차지한다는 예시 데이터' } },  // 같은 값
     ],
-    brief: { title: 't', summary: 's', problem: 'p', hypothesis: 'h', uncertainty: 'u' },              // 조사 턴에서는 못 받음
+    brief: { sections: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], pitch: 'p' },                              // 조사 턴에서는 못 받음
     suggest: 'research',
   };
   const r = applyOps(T, it, ops, { agent: 'Test' });
@@ -197,16 +197,16 @@ test('실제 prompts/ 문구가 규칙대로 payload에 실린다', async () => 
     const P = research.payload;
     assert.ok(P.startsWith('[trail 약속]'));
     assert.ok(P.includes('이 파일은 읽기만 한다'));
-    assert.ok(P.includes('[/조사 · 근거 규칙]') && P.includes('10. 근거가 부족하면'));
-    assert.ok(P.indexOf('[/조사 · 근거 규칙]') < P.indexOf('[대상] Q2'));
-    assert.ok(!P.includes('[/정리'));
+    assert.ok(P.includes('[/조사]') && P.includes('10) 근거가 부족하면'));
+    assert.ok(P.indexOf('[/조사]') < P.indexOf('[대상] q2'));
+    assert.ok(!P.includes('[/정리]'));
 
     const free = await run({ type: 'free', target: 'p1', text: '말만' });
-    assert.ok(free.payload.includes('[trail 약속]') && !free.payload.includes('근거 규칙'));       // 자유 대화에는 근거 규칙이 없다
+    assert.ok(free.payload.includes('[trail 약속]') && !free.payload.includes('[/조사]') && !free.payload.includes('[/정리]'));       // 자유 대화에는 근거 규칙이 없다
 
     const brief = await run({ type: 'brief' });
-    assert.ok(brief.payload.includes('[/정리 · Brief·근거표 규칙]') && brief.payload.includes('금지 주장'));
-    assert.ok(!brief.payload.includes('근거 규칙]'));
+    assert.ok(brief.payload.includes('[/정리]') && brief.payload.includes('⑦ LG전자 진입 기회') && brief.payload.includes('2. 엘리베이터 피치'));
+    assert.ok(!brief.payload.includes('[/조사]'));
 
     const ppt = await run({ type: 'ppt', target: 's' });
     assert.ok(ppt.payload.includes('LG전자 내부 임원 보고 장표로, 깔끔하게 양식에 맞게. Brief와 근거표 내용을 전부 포함해서 마이그레이션만 해줘.'));

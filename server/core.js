@@ -18,7 +18,17 @@ const SLOTS = {
   evidence: ['main', 'num', 'source', 'link', 'limit'],
 };
 const FIELD_KEYS = ['main', 'why', 'link', 'falsify', 'source', 'num', 'limit'];
-const BRIEF_KEYS = ['title', 'summary', 'problem', 'hypothesis', 'uncertainty'];
+// Opportunity Brief의 결과 칸 ①~⑦. prompts/brief.md의 1번 "결과 보고 형식"과 같은 순서다.
+const BRIEF_SECTIONS = [
+  { n: '①', label: '시장이 존재한다는 근거' },
+  { n: '②', label: '시장 규모·성장률' },
+  { n: '③', label: '주요 경쟁사 및 서비스' },
+  { n: '④', label: '경쟁사 규모' },
+  { n: '⑤', label: '소비자 행동 및 지불 의향' },
+  { n: '⑥', label: '시장성 판단' },
+  { n: '⑦', label: 'LG전자 진입 기회' },
+];
+const NUMERALS = BRIEF_SECTIONS.map(x => x.n).join('');
 const STANCES = ['supports', 'refutes'];
 const LIMITS = { title: 500, field: 5000 };
 
@@ -286,10 +296,29 @@ function edit(T, fx, id, patch) {
   return true;
 }
 
+// 예전 모양(summary·problem·hypothesis·uncertainty)이나 빠진 칸을 현재 모양으로 맞춘다. 예전 네 칸은 ①~⑦에 대응하지 않아 버린다.
+function normalizeBrief(b) {
+  b = b && typeof b === 'object' ? b : {};
+  const s = Array.isArray(b.s) ? b.s.map(x => (typeof x === 'string' ? x : '')) : [];
+  while (s.length < BRIEF_SECTIONS.length) s.push('');
+  const legacy = !Array.isArray(b.s);
+  return {
+    title: typeof b.title === 'string' ? b.title : '',
+    s: s.slice(0, BRIEF_SECTIONS.length),
+    pitch: typeof b.pitch === 'string' ? b.pitch : '',
+    updated: legacy ? '' : (typeof b.updated === 'string' ? b.updated : ''),
+    atMut: legacy ? 0 : (Number(b.atMut) || 0),
+  };
+}
+
 function editBrief(T, patch) {
-  BRIEF_KEYS.forEach(k => { if (patch && typeof patch[k] === 'string') T.brief[k] = patch[k].trim().slice(0, LIMITS.field); });
-  T.brief.updated = '사람 편집 · ' + hhmm(now());
-  T.brief.atMut = T.mut;
+  patch = patch || {};
+  const b = T.brief = normalizeBrief(T.brief);
+  if (typeof patch.title === 'string') b.title = patch.title.trim().slice(0, LIMITS.title);
+  if (Array.isArray(patch.s)) patch.s.slice(0, BRIEF_SECTIONS.length).forEach((v, i) => { if (typeof v === 'string') b.s[i] = v.trim().slice(0, LIMITS.field); });
+  if (typeof patch.pitch === 'string') b.pitch = patch.pitch.trim().slice(0, LIMITS.field);
+  b.updated = '사람 편집 · ' + hhmm(now());
+  b.atMut = T.mut;
 }
 
 /* ---------- 엔진 제안 반영 (확정 노드 보호) ---------- */
@@ -331,39 +360,42 @@ function rows(T) {
       ev: (n.stance === 'refutes' ? '[반박] ' : '') + (n.title || ''),
       num: n.fields.num || '', src: n.fields.source || '', link: n.fields.link || '', limit: n.fields.limit || '',
       st: n.status, stl: n.status === 'accepted' ? '✅ 확보' : '⚠️ 재확인',
+      sec: NUMERALS.includes(((n.fields.link || '').trim())[0] || '-') ? (n.fields.link || '').trim()[0] : '',
     });
   });
   return out;
 }
 
-// 확정 노드만으로 Brief 초안을 만든다 (시안의 updateBrief). 개발용 mock 엔진이 쓴다.
+// 확정 노드만으로 Brief 초안을 만든다 (개발용 mock 엔진이 쓴다). 반환: { sections: [7], pitch }
 function draftBrief(T) {
   const acc = k => T.nodes.filter(n => n.kind === k && n.status === 'accepted' && alive(T, n));
   const sd = node(T, 's');
   const R = rows(T);
   const ps = acc('perspective'), hs = acc('hypothesis');
   const gs = T.nodes.filter(n => gapOf(T, n)), rc = T.nodes.filter(n => n.status === 'recheck' && alive(T, n));
-  return {
-    title: T.brief.title || sd.title,
-    summary: `${sd.fields.main || sd.title} — 확정된 관점 ${ps.length}개 · 가설 ${hs.length}개 · 근거 ${R.filter(r => r.st === 'accepted').length}건 기준.`,
-    problem: ps.length ? ps.map(p => `${p.title} [${numOf(T, p)}]`).join(' / ') : '확정된 관점이 아직 없어요.',
-    hypothesis: hs.length ? hs.slice(0, 3).map(h => {
-      const rs = R.filter(r => r.hid === h.id && r.st === 'accepted').map(r => r.no);
-      return `${h.title} [${numOf(T, h)}]${rs.length ? ' (근거표 ' + rs.join('·') + '행)' : ' (확정 근거 없음)'}`;
-    }).join('\n') : '확정된 가설이 아직 없어요.',
-    uncertainty: (gs.length || rc.length)
-      ? [gs.length ? '빈 곳: ' + gs.map(n => `${n.title || '제목 없음'} [${numOf(T, n)}] ${gapOf(T, n).text}`).join(' / ') : '',
-        rc.length ? '재확인 필요: ' + rc.map(n => `${n.title} [${numOf(T, n)}]`).join(' / ') : ''].filter(Boolean).join('\n')
-      : '빈 곳과 재확인 항목이 없어요. 반박 근거가 충분한지는 사람이 판단해야 해요.',
-  };
+  const none = '확인 가능한 정량 근거 없음';
+  const sections = BRIEF_SECTIONS.map((x, i) => {
+    if (i < 5) {
+      const mine = R.filter(r => r.st === 'accepted' && r.sec === x.n);
+      return mine.length ? mine.map(r => `• ${r.ev}${r.num ? ' · ' + r.num : ''} (근거표 ${r.no}행)`).join('\n') : none;
+    }
+    if (i === 5) {
+      const acc5 = R.filter(r => r.st === 'accepted');
+      const open = [gs.length ? '빈 곳: ' + gs.map(n => `${n.title || '제목 없음'} [${numOf(T, n)}] ${gapOf(T, n).text}`).join(' / ') : '', rc.length ? '재확인 필요: ' + rc.map(n => `${n.title} [${numOf(T, n)}]`).join(' / ') : ''].filter(Boolean).join('\n');
+      return (acc5.length ? `확정 근거 ${acc5.length}건 기준의 시뮬레이션 판단이에요.` : '시장 근거 부족') + (open ? '\n미확인 사항\n' + open : '\n미확인 사항: 빈 곳과 재확인 항목이 없어요');
+    }
+    return hs.length ? '(시뮬레이션) 추가 검증이 필요한 가설: ' + hs.map(h => `${h.title} [${numOf(T, h)}]`).join(' / ') : '확정된 가설이 아직 없어요.';
+  });
+  const pitch = `${sd ? (sd.fields.main || sd.title) : ''} — 확정된 관점 ${ps.length}개 · 가설 ${hs.length}개 · 근거 ${R.filter(r => r.st === 'accepted').length}건 기준. (시뮬레이션)`;
+  return { sections, pitch };
 }
 
 module.exports = {
-  KIND, CHILD, SLOTS, FIELD_KEYS, BRIEF_KEYS, STANCES, LIMITS,
+  KIND, CHILD, SLOTS, FIELD_KEYS, BRIEF_SECTIONS, NUMERALS, STANCES, LIMITS,
   clone, now, uid, short, hhmm, mk,
   node, children, isClaim, isPend, order, alive, liveKids, pending, evidenceUnder, sub, numOf, branchTop,
   gapOf, counts, gapTargets,
   logJ, fmtJ, drainJudgments, bump, propagate, cleanStr, cleanFields,
   applyRev, approve, undoApprove, reject, keep, exclude, restoreNode, approveAll, rejectAll,
-  addDirect, removeNode, edit, editBrief, agentWrite, rows, draftBrief,
+  addDirect, removeNode, edit, editBrief, normalizeBrief, agentWrite, rows, draftBrief,
 };
