@@ -114,7 +114,7 @@ function applyOps(T, it, ops, meta) {
     } else { fail('붙일 위치(parent)가 없어요'); continue; }
     if (!core.alive(T, p)) { fail('제외된 항목 아래라서 붙일 수 없어요'); continue; }
     if (CHILD[p.kind] !== c.kind) {
-      fail(CHILD[p.kind] ? `${core.KIND[p.kind]} 아래에는 ${core.KIND[CHILD[p.kind]]}만 만들 수 있어요 (받은 종류: ${c.kind})` : `${core.KIND[p.kind]} 아래에는 하위 항목을 만들 수 없어요`);
+      fail(CHILD[p.kind] ? `${core.KIND[p.kind]} 아래에는 ${core.KIND[CHILD[p.kind]]}만 만들 수 있어요 (받은 종류: ${c.kind}). 단계는 출발 관찰 → 관점 → 가설 → 검증 항목 → 근거예요` : `${core.KIND[p.kind]} 아래에는 하위 항목을 만들 수 없어요`);
       continue;
     }
     const id = core.uid(c.kind[0]);

@@ -200,6 +200,7 @@ test('실제 prompts/ 문구가 규칙대로 payload에 실린다', async () => 
     assert.ok(P.includes('[/조사]') && P.includes('10) 근거가 부족하면'));
     assert.ok(P.indexOf('[/조사]') < P.indexOf('[대상] q2'));
     assert.ok(!P.includes('[/정리]'));
+    assert.ok(P.includes('parentRef로 이어서'));                                   // 단계 규칙이 trail 약속에 있다 (근거를 seed 아래에 바로 만들지 않게)
 
     const free = await run({ type: 'free', target: 'p1', text: '말만' });
     assert.ok(free.payload.includes('[trail 약속]') && !free.payload.includes('[/조사]') && !free.payload.includes('[/정리]'));       // 자유 대화에는 근거 규칙이 없다
@@ -212,4 +213,22 @@ test('실제 prompts/ 문구가 규칙대로 payload에 실린다', async () => 
     assert.ok(ppt.payload.includes('LG전자 내부 임원 보고 장표로, 깔끔하게 양식에 맞게. Brief와 근거표 내용을 전부 포함해서 마이그레이션만 해줘.'));
     assert.ok(!ppt.payload.includes('[요청]'));
   } finally { await t.srv.close(); }
+});
+
+test('seed에서 /조사한 엔진이 단계를 parentRef로 이어서 내면 근거까지 전부 들어간다. 단계를 건너뛴 근거는 이유와 함께 버린다', () => {
+  const T = { nodes: [require('../server/sample').sampleNodes()[0]], brief: {}, judgments: [], mut: 0 };
+  const it = { id: 'i-c', type: 'research', steps: [], results: [], revs: [], out: {} };
+  const ev = (ref, parentRef, title) => ({ ref, kind: 'evidence', parent: null, parentRef, title, fields: { main: 'm' }, stance: 'supports' });
+  const ops = { create: [
+    { ref: 0, kind: 'perspective', parent: 's', parentRef: null, title: '시장 형성', fields: { main: 'm' }, stance: null },
+    { ref: 1, kind: 'hypothesis', parent: null, parentRef: 0, title: '수요가 있다', fields: { main: 'm' }, stance: null },
+    { ref: 2, kind: 'question', parent: null, parentRef: 1, title: '출하량 조사', fields: { main: 'm' }, stance: null },
+    ev(3, 2, '근거 A'), ev(4, 2, '근거 B'),
+    { ref: 5, kind: 'evidence', parent: 's', parentRef: null, title: '단계를 건너뜀', fields: {}, stance: 'supports' },
+  ] };
+  const r = applyOps(T, it, ops, { agent: 'Test' });
+  assert.equal(r.applied, 5);
+  assert.equal(r.skipped, 1);
+  assert.match(it.rejected[0].why, /출발 관찰 아래에는 관점만 만들 수 있어요.*단계는 출발 관찰 → 관점 → 가설 → 검증 항목 → 근거/);
+  assert.equal(T.nodes.filter(n => n.kind === 'evidence').length, 2);
 });
