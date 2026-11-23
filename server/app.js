@@ -15,18 +15,24 @@ const prompts = require('./prompts');
 const { OPS_SCHEMA, parseOps, applyOps } = require('./ops');
 const { createMock } = require('./engines/mock');
 const { createCodex } = require('./engines/codex');
+const { createHermes } = require('./engines/hermes');
+const { createClaude } = require('./engines/claude');
+const { createLogger } = require('./logger');
+const os = require('os');
+const pkg = require('../package.json');
 const { sampleNodes, sampleBrief, emptyBrief } = require('./sample');
 const { TYPES, buildPayload, trailSummary } = require('./payload');
 
 
-// 엔진 표. 5-1에서는 mock만 연결되어 있다 (Codex는 5-2).
+// 엔진 표. mock은 개발용이라 dev 실행에서만 쓴다.
 const ENGINES = {
   mock: { agent: 'Mock', via: 'dev', label: 'Mock · 개발용', desc: '개발용 가짜 엔진입니다. 실제 조사를 하지 않아요.' },
-  codex: { agent: 'Codex', via: 'app-server', label: 'Codex · app-server', desc: 'codex app-server(stdio JSON-RPC)로 스레드를 이어 받아 턴을 실행합니다.' },
-  hermes: { agent: 'Hermes', via: 'ACP', label: 'Hermes · ACP', desc: 'hermes acp로 세션을 이어 받아 턴을 실행합니다.' },
-  claude: { agent: 'Claude Code', via: 'Agent SDK', label: 'Claude Code · Agent SDK', desc: 'Claude Agent SDK로 세션을 이어가며 턴을 실행합니다.' },
+  codex: { agent: 'Codex', via: 'app-server', label: 'Codex', desc: 'ChatGPT 로그인으로 쓰는 Codex. 웹 검색과 출력 스키마를 지원해요.' },
+  hermes: { agent: 'Hermes', via: 'ACP', label: '헤르메스 (GPT)', desc: 'hermes acp로 연결해요. 출력 스키마가 없어서 응답에서 JSON을 꺼내요.' },
+  claude: { agent: 'Claude', via: 'Agent SDK', label: 'Claude', desc: 'Claude Code 로그인(구독)이나 API 키로 쓰는 Claude. 웹 검색과 구조화 출력을 지원해요.' },
 };
-const FACTORIES = { mock: opts => createMock(opts), codex: opts => createCodex(opts) };
+const REAL_ENGINES = ['codex', 'hermes', 'claude'];
+const FACTORIES = { mock: opts => createMock(opts), codex: opts => createCodex(opts), hermes: opts => createHermes(opts), claude: opts => createClaude(opts) };
 
 class ActionError extends Error {}
 
@@ -35,29 +41,35 @@ class App extends EventEmitter {
     super();
     opts = opts || {};
     this.promptsDir = opts.promptsDir;
+    this.dev = !!opts.dev;                               // mock 엔진은 개발용 실행(--dev)에서만 쓴다
     this.factories = Object.assign({}, FACTORIES, opts.factories || {});
-    this.mockOpts = opts.mock || {};
-    this.codexOpts = opts.codex || {};
+    if (!this.dev) delete this.factories.mock;
+    this.engineOpts = { mock: opts.mock || {}, codex: opts.codex || {}, hermes: opts.hermes || {}, claude: opts.claude || {} };
     this.healthCheck = opts.healthCheck !== false;
-    this.health = { state: 'unknown', text: '' };
+    this.healths = {};                                   // 엔진 id → { state, text }
     this.store = new Store(opts.dir || process.cwd(), {
-      defaultEngine: opts.engine || 'mock',
+      defaultEngine: opts.engine !== undefined ? opts.engine : (this.dev ? 'mock' : null),
       retryMs: opts.retryMs,
       onExternalChange: () => this.emit('warn', { text: '.hunchtrail/trail.json이 이 서버 밖에서 바뀌었어요. 서버는 이 변경을 읽지 않고, 다음 저장 때 덮어써요. 손으로 고쳤다면 서버를 껐다가 다시 켜세요.' }),
     });
     this.running = null;
-    this.adapter = null;
-    this.adapterId = null;
+    this.adapters = {};                                  // 엔진 id → 어댑터 (필요할 때 만든다)
+    this.logger = null;
     this.boot = require('crypto').randomUUID();
     this.chatSeq = 0;
   }
 
   init() {
     this.store.init();
-    if (!this.factories[this.store.session.engine]) { this.store.session.engine = 'mock'; this.store.touch('session'); }
-    this.refreshHealth();
+    this.logger = createLogger(path.join(this.store.dir, 'logs'));
+    // 고른 엔진이 지금 실행에서 쓸 수 없는 것(예: 개발용 mock)이면 다시 고르게 한다
+    if (!this.session.engine || !this.factories[this.session.engine]) { this.session.engine = this.dev ? 'mock' : null; this.store.touch('session'); }
+    this.logger.log('app', 'start', { version: pkg.version, node: process.version, platform: process.platform, engine: this.session.engine, dev: this.dev });
+    this.refreshHealth(this.session.engine ? [this.session.engine] : REAL_ENGINES.filter(id => this.factories[id]));
     return this;
   }
+
+  get health() { return this.healths[this.session.engine] || { state: 'unknown', text: '' }; }
 
   get T() { return this.store.T; }
   get chat() { return this.store.chat; }
@@ -72,10 +84,11 @@ class App extends EventEmitter {
   chatView() { return { boot: this.boot, seq: this.chatSeq, thread: this.chat.thread, intents: this.chat.intents }; }
   engineView() {
     const s = this.session;
+    const ids = Object.keys(this.factories).filter(id => ENGINES[id]);
     return {
-      id: s.engine, available: Object.keys(this.factories), session: s.n, sessionId: s.sessionId,
-      status: this.running ? 'busy' : 'ready', fresh: !!s.fresh, health: this.health,
-      table: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, { label: v.label, desc: v.desc, agent: v.agent, via: v.via }])),
+      id: s.engine, available: ids, session: s.n, sessionId: s.sessionId,
+      status: this.running ? 'busy' : 'ready', fresh: !!s.fresh, health: this.health, healths: this.healths, dev: this.dev,
+      table: Object.fromEntries(ids.map(k => [k, { label: ENGINES[k].label, desc: ENGINES[k].desc, agent: ENGINES[k].agent, via: ENGINES[k].via }])),
     };
   }
   _emitTrail() { this.emit('trail', this.trailView()); }
@@ -174,9 +187,11 @@ class App extends EventEmitter {
     return this.createIntent(body.type, body.target, body.text);
   }
 
+  _needEngine() { if (!this.session.engine) throw new ActionError('먼저 엔진을 골라주세요'); }
   _needSeed() { if (!core.node(this.T, 's')) throw new ActionError('먼저 직감 한 줄로 시작하세요'); }
 
   fillGaps() {
+    this._needEngine();
     this._needSeed();
     const T = this.T;
     const ts = core.gapTargets(T, id => this.activeFor(id));
@@ -201,6 +216,7 @@ class App extends EventEmitter {
 
   createIntent(type, targetId, text) {
     if (!TYPES[type]) throw new ActionError('알 수 없는 요청이에요');
+    this._needEngine();
     this._needSeed();
     const it = this._createIntent(type, targetId, text, {});
     this._afterCreate();
@@ -252,7 +268,7 @@ class App extends EventEmitter {
     }
     if (it.status === 'running') {
       it.cancel = true;
-      if (this.adapter && this.session.sessionId) { try { this.adapter.cancel(this.session.sessionId); } catch (_) { /* 이미 끝났다 */ } }
+      this._cancelRunning();
       return {};
     }
     throw new ActionError('이미 끝난 요청이에요');
@@ -265,30 +281,66 @@ class App extends EventEmitter {
     this.run(nx).catch(e => console.error('[hunchtrail] 요청 처리 중 오류:', e));
   }
 
-  async _adapter() {
-    const id = this.session.engine;
-    if (this.adapter && this.adapterId === id) return this.adapter;
-    if (this.adapter) { try { await this.adapter.close(); } catch (_) { /* 정리 실패는 무시 */ } }
-    const f = this.factories[id];
-    if (!f) throw new Error(`${ENGINES[id] ? ENGINES[id].label : id} 연결은 아직 만들지 않았어요`);
-    this.adapter = f(Object.assign({ dir: this.store.dir, outDir: this.store.outDir, canAccess: (p, mode) => this.canAccess(p, mode) }, id === 'mock' ? this.mockOpts : id === 'codex' ? this.codexOpts : {}));
-    this.adapterId = id;
-    return this.adapter;
+  _cancelRunning() {
+    const ad = this.adapters[this.session.engine];
+    if (ad && this.session.sessionId) { try { ad.cancel(this.session.sessionId); } catch (_) { /* 이미 끝났다 */ } }
   }
 
-  // 엔진 상태(설치·로그인·한도). mock은 늘 연결됨이다. 시작할 때와 엔진을 바꿀 때, 한도 오류가 났을 때 갱신한다.
-  async refreshHealth() {
+  async _adapterFor(id) {
+    if (this.closed) throw new Error('서버가 닫혔어요');
+    if (this.adapters[id]) return this.adapters[id];
+    const f = this.factories[id];
+    if (!f) throw new Error(`${ENGINES[id] ? ENGINES[id].label : id} 연결은 아직 만들지 않았어요`);
+    this.adapters[id] = f(Object.assign({ dir: this.store.dir, outDir: this.store.outDir, canAccess: (p, mode) => this.canAccess(p, mode), logger: this.logger }, this.engineOpts[id] || {}));
+    return this.adapters[id];
+  }
+  _adapter() { return this._adapterFor(this.session.engine); }
+
+  // 엔진 상태(설치·로그인·한도). ids를 주면 그 엔진들을, 안 주면 지금 고른 엔진을 확인한다.
+  // 고르지 않은 엔진은 확인한 뒤 프로세스를 닫는다 (엔진 선택 화면에서 세 엔진을 한꺼번에 보여주기 위해 띄웠을 뿐이다).
+  async refreshHealth(ids) {
     if (this.healthCheck === false) return;
-    const id = this.session.engine;
-    if (id === 'mock') { this.health = { state: 'ok', text: '개발용' }; return; }
-    this.health = { state: 'checking', text: '확인하는 중…' };
+    ids = (ids && ids.length ? ids : [this.session.engine]).filter(id => id && this.factories[id]);
+    await Promise.all(ids.map(async id => {
+      if (id === 'mock') { this.healths[id] = { state: 'ok', text: '개발용' }; return; }
+      this.healths[id] = { state: 'checking', text: '확인하는 중…' };
+      this._emitEngine();
+      try {
+        const ad = await this._adapterFor(id);
+        this.healths[id] = ad.health ? await ad.health() : { state: 'ok', text: '연결됨' };
+        if (this.closed) { try { await ad.close(); } catch (_) { /* 무시 */ } return; }
+      } catch (e) { this.healths[id] = { state: 'error', text: e.message }; }
+      if (this.logger) this.logger.log('app', 'health', { engine: id, state: this.healths[id].state, text: this.healths[id].text });
+      if (id !== this.session.engine && this.adapters[id]) { try { await this.adapters[id].close(); } catch (_) { /* 무시 */ } delete this.adapters[id]; }
+    }));
     this._emitEngine();
-    try {
-      const ad = await this._adapter();
-      const h = ad.health ? await ad.health() : { state: 'ok', text: '연결됨' };
-      if (this.session.engine === id) this.health = h;
-    } catch (e) { this.health = { state: 'error', text: e.message }; }
-    this._emitEngine();
+  }
+
+  // 진단 정보: 팀원이 문제를 알려줄 때 붙여 넣는 글. 노드 제목·근거 같은 사업 내용은 넣지 않는다 (개수와 오류만).
+  diagnostics() {
+    const T = this.T, s = this.session;
+    const count = st => T.nodes.filter(n => n.status === st).length;
+    const lines = [];
+    lines.push(`HunchTrail 진단 정보 · ${new Date().toISOString()}`);
+    lines.push(`버전 ${pkg.version} · node ${process.version} · ${process.platform} ${process.arch} ${os.release()}${this.dev ? ' · dev' : ''}`);
+    lines.push(`프로젝트 폴더: ${this.store.root.split(os.homedir()).join('~')}`);   // 사용자 이름이 든 홈 경로는 가린다
+    lines.push(`노드 ${T.nodes.length}개 (확정 ${count('accepted')} · 승인 대기 ${count('draft')} · 재확인 ${count('recheck')} · 제외 ${count('excluded')}) · 판단 기록 ${T.judgments.length}건 · rev ${this.store.rev}`);
+    lines.push(`Brief: ${T.brief && T.brief.updated ? T.brief.updated : '정리 전'}`);
+    lines.push('');
+    lines.push(`엔진: ${s.engine || '(아직 고르지 않음)'} · 세션 ${s.n} · 세션 id ${s.sessionId ? String(s.sessionId).slice(0, 8) + '…' : '없음'} · ${this.running ? '작업 중' : '대기'}`);
+    for (const id of Object.keys(this.factories).filter(k => ENGINES[k])) { const h = this.healths[id]; lines.push(`  ${id}: ${h ? h.state + ' · ' + h.text : '확인 전'}`); }
+    const missing = prompts.missing(this.promptsDir);
+    lines.push(`프롬프트 파일: ${missing.length ? '없음/빈 파일 ' + missing.length + '개' : '모두 있음'}`);
+    lines.push('');
+    lines.push('최근 요청 (최대 10개)');
+    for (const it of this.chat.intents.slice(-10)) {
+      lines.push(`  ${it.created || ''} ${it.type} ${it.status} · ${it.agent || '-'} · 제안 ${(it.results || []).length + (it.revs || []).length} · 못 넣음 ${(it.rejected || []).reduce((n, r) => n + (r.n || 1), 0)}${it.error ? ' · 오류: ' + String(it.error).slice(0, 200) : ''}`);
+      if (it.status === 'failed' && it.steps && it.steps.length) lines.push('    마지막 단계: ' + String(it.steps[it.steps.length - 1]).slice(0, 200));
+    }
+    lines.push('');
+    lines.push('최근 엔진 로그 (토큰·키·이메일은 가려져 있어요)');
+    for (const l of (this.logger ? this.logger.tail(40) : [])) lines.push(l.length > 400 ? l.slice(0, 400) + '…' : l);
+    return lines.join('\n');
   }
 
   // 엔진이 파일 접근을 물으면 어댑터가 이 함수에 묻는다: 읽기는 .hunchtrail/ 안, 쓰기는 .hunchtrail/out/ 안만
@@ -302,6 +354,8 @@ class App extends EventEmitter {
     const s = this.session;
     const eng = ENGINES[s.engine] || ENGINES.mock;
     this.running = it;
+    const t0 = Date.now();
+    if (this.logger) this.logger.log('app', 'intent-start', { id: it.id, type: it.type, engine: s.engine, mode: it.type === 'ppt' ? 'write' : 'read' });
     it.status = 'running'; it.agent = eng.agent; it.via = eng.via; it.steps = []; it.results = []; it.revs = []; it.out = it.out || {};
     this.store.touch('chat'); this._emitChat(); this._emitEngine();
     this.store.quiet = true;
@@ -351,10 +405,13 @@ class App extends EventEmitter {
         // 엔진에 전달되지 못한 판단은 되돌려 놓는다 (다음 요청에 다시 실린다)
         if (!delivered) this.T.judgments = (it.js || []).concat(this.T.judgments);
         this._mutate(() => { it.status = 'failed'; it.error = e.message || String(e); it.steps.push('실패: ' + it.error); });
-        if (e.code === 'usageLimitExceeded') { this.health = { state: 'limit', text: '사용 한도 소진' }; this._emitEngine(); }
-        else if (e.code === 'not-installed') { this.health = { state: 'not-installed', text: '설치 안 됨 (codex를 찾지 못했어요)' }; this._emitEngine(); }
+        if (this.logger) this.logger.log('app', 'intent-error', { id: it.id, type: it.type, engine: s.engine, code: e.code || null, message: String(e.message || e).slice(0, 300) });
+        if (e.code === 'usageLimitExceeded') { this.healths[s.engine] = { state: 'limit', text: '사용 한도 소진' }; this._emitEngine(); }
+        else if (e.code === 'not-installed') { this.healths[s.engine] = { state: 'not-installed', text: '설치 안 됨 (' + (ENGINES[s.engine] ? ENGINES[s.engine].agent : s.engine) + '를 찾지 못했어요)' }; this._emitEngine(); }
+        else if (e.code === 'not-logged-in') { this.healths[s.engine] = { state: 'not-logged-in', text: '로그인 안 됨' }; this._emitEngine(); }
       }
     } finally {
+      if (this.logger) this.logger.log('app', 'intent-end', { id: it.id, type: it.type, status: it.status, ms: Date.now() - t0, results: (it.results || []).length, revs: (it.revs || []).length, rejected: (it.rejected || []).length });
       await this.guardState(it);
       this.running = null;
       it.progress = 1;
@@ -424,11 +481,13 @@ class App extends EventEmitter {
     const eid = body.engine;
     if (eid && eid !== s.engine) {
       if (!ENGINES[eid]) throw new ActionError('알 수 없는 엔진이에요');
-      if (!this.factories[eid]) throw new ActionError(`${ENGINES[eid].label} 연결은 아직 만들지 않았어요`);
+      if (!this.factories[eid]) throw new ActionError(eid === 'mock' ? '개발용 엔진은 --dev로 실행할 때만 쓸 수 있어요' : `${ENGINES[eid].label} 연결은 아직 만들지 않았어요`);
       if (this.running) throw new ActionError('진행 중인 요청이 끝난 뒤에 바꿀 수 있어요');
-      s.engine = eid; s.sessionId = null; s.fresh = true;
-      this.chat.thread.push({ kind: 'note', text: '연결 · ' + ENGINES[eid].label });
-      this.refreshHealth();
+      const first = !s.engine;                          // 처음 고르는 것이면 바꾼 게 아니라 정한 것이다
+      s.engine = eid; s.sessionId = null; s.fresh = this.T.nodes.length > 0;
+      if (this.logger) this.logger.log('app', 'engine-chosen', { engine: eid, first });
+      if (!first) this.chat.thread.push({ kind: 'note', text: '연결 · ' + ENGINES[eid].label });
+      this.refreshHealth([eid]);
     } else {
       s.n++; s.sessionId = null; s.fresh = true;
       const a = this.T.nodes.filter(n => n.status === 'accepted' && core.alive(this.T, n)).length;
@@ -444,7 +503,7 @@ class App extends EventEmitter {
   // seed: 직감 한 줄. sample: 예시 데이터로 되돌리기
   startProject(body) {
     body = body || {};
-    if (this.running) { this.running.cancel = true; if (this.adapter && this.session.sessionId) { try { this.adapter.cancel(this.session.sessionId); } catch (_) { /* 무시 */ } } }
+    if (this.running) { this.running.cancel = true; this._cancelRunning(); }
     const s = this.session;
     if (body.sample) {
       this.store.T = { nodes: sampleNodes(), brief: sampleBrief(), judgments: [], mut: 0 };
@@ -481,10 +540,12 @@ class App extends EventEmitter {
   }
 
   async close() {
+    this.closed = true;
     await this.store.flush();
     this.store.close();
-    if (this.adapter) { try { await this.adapter.close(); } catch (_) { /* 무시 */ } }
+    for (const ad of Object.values(this.adapters)) { try { await ad.close(); } catch (_) { /* 무시 */ } }
+    this.adapters = {};
   }
 }
 
-module.exports = { App, ActionError, buildPayload, trailSummary, ENGINES, TYPES };
+module.exports = { App, ActionError, buildPayload, trailSummary, ENGINES, TYPES, REAL_ENGINES };

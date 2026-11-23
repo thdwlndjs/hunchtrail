@@ -10,6 +10,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--no-open') o.open = false;
+    else if (a === '--dev') o.dev = true;
     else if (a === '--dir') o.dir = argv[++i];
     else if (a === '--port') o.port = Number(argv[++i]);
     else if (a === '-h' || a === '--help') o.help = true;
@@ -27,11 +28,12 @@ function openBrowser(url) {
 
 (async () => {
   const a = parseArgs(process.argv.slice(2));
-  if (a.help) { console.log('hunchtrail [--dir <폴더>] [--port <번호>] [--no-open]'); return; }
+  if (a.help) { console.log('hunchtrail [--dir <폴더>] [--port <번호>] [--no-open] [--dev]\n  --dev  개발용 mock 엔진을 쓴다 (팀원용 실행에서는 쓰지 않는다)'); return; }
+  const dev = !!a.dev || process.env.HUNCHTRAIL_DEV === '1';
   if (a.port != null && !(a.port > 0 && a.port < 65536)) { console.error('--port는 1~65535 사이여야 해요'); process.exit(2); }
   const dir = path.resolve(a.dir || process.cwd());
   let srv;
-  try { srv = await start({ dir, port: a.port, engine: process.env.HUNCHTRAIL_ENGINE || 'mock' }); }
+  try { srv = await start({ dir, port: a.port, dev, engine: dev ? (process.env.HUNCHTRAIL_ENGINE || 'mock') : undefined }); }
   catch (e) {
     if (e instanceof StoreError) { console.error('\n' + e.message + '\n'); process.exit(1); }
     throw e;

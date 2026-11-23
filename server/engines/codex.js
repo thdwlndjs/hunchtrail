@@ -12,17 +12,15 @@
  *   mode 'write' → sandbox workspaceWrite   (PPT 턴만. out/ 에 .pptx를 만든다)
  */
 
-const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const pkg = require('../../package.json');
+const { Rpc, EngineError } = require('./rpc');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
 
-class CodexError extends Error {
-  constructor(message, code) { super(message); this.code = code; }
-}
+const CodexError = EngineError;
 
 /* ---------- codex 실행 파일 찾기 ---------- */
 // Windows의 npm 전역 설치는 codex.cmd 래퍼라서 셸 없이는 못 띄운다. 래퍼 옆의 codex.js를 node로 직접 띄운다.
@@ -42,99 +40,13 @@ function resolveCodex(env) {
   return null;
 }
 
-/* ---------- JSON-RPC 클라이언트 ---------- */
-class Rpc {
-  constructor(spec, handlers) {
-    this.spec = spec; this.h = handlers;
-    this.nextId = 1; this.pending = new Map(); this.buf = ''; this.alive = false; this.cp = null;
-  }
-
-  start() {
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let cp;
-      try {
-        cp = spawn(this.spec.command, this.spec.args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: this.spec.cwd, env: this.spec.env || process.env, windowsHide: true });
-      } catch (e) { return reject(new CodexError('Codex를 띄우지 못했어요: ' + e.message, 'spawn')); }
-      this.cp = cp;
-      cp.on('error', e => {
-        const err = e.code === 'ENOENT' ? new CodexError('codex를 찾지 못했어요 (설치되어 있나요?)', 'not-installed') : new CodexError('Codex를 띄우지 못했어요: ' + e.message, 'spawn');
-        if (!settled) { settled = true; reject(err); } else this._die(err);
-      });
-      cp.on('spawn', () => { this.alive = true; if (!settled) { settled = true; resolve(); } });
-      cp.on('exit', (code, sig) => this._die(new CodexError(`Codex가 종료됐어요 (${sig || code})`, 'exited')));
-      cp.stdin.on('error', () => { /* 종료 처리는 exit에서 */ });
-      cp.stderr.on('data', d => { this.lastStderr = String(d).slice(-500); });
-      cp.stdout.on('data', d => {
-        this.buf += d.toString('utf8');
-        let i;
-        while ((i = this.buf.indexOf('\n')) >= 0) {
-          const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1);
-          if (!line) continue;
-          let m; try { m = JSON.parse(line); } catch (_) { continue; }
-          this._onMessage(m);
-        }
-      });
-    });
-  }
-
-  _die(err) {
-    if (!this.alive && this.dead) return;
-    this.alive = false; this.dead = true;
-    for (const p of this.pending.values()) p.reject(err);
-    this.pending.clear();
-    if (this.h.onExit) this.h.onExit(err);
-  }
-
-  _write(o) { try { this.cp.stdin.write(JSON.stringify(o) + '\n'); } catch (_) { /* exit 처리에서 정리 */ } }
-
-  request(method, params, timeoutMs) {
-    return new Promise((resolve, reject) => {
-      if (!this.alive) return reject(new CodexError('Codex와 연결되어 있지 않아요', 'exited'));
-      const id = this.nextId++;
-      const timer = timeoutMs ? setTimeout(() => { this.pending.delete(id); reject(new CodexError(`${method} 응답이 없어요 (${timeoutMs}ms)`, 'timeout')); }, timeoutMs) : null;
-      this.pending.set(id, {
-        resolve: v => { if (timer) clearTimeout(timer); resolve(v); },
-        reject: e => { if (timer) clearTimeout(timer); reject(e); },
-        method,
-      });
-      this._write(params === undefined ? { id, method } : { id, method, params });
-    });
-  }
-
-  notify(method, params) { this._write(params === undefined ? { method } : { method, params }); }
-
-  _onMessage(m) {
-    if (m.id != null && m.method == null) {             // 우리 요청에 대한 응답
-      const p = this.pending.get(m.id);
-      if (!p) return;
-      this.pending.delete(m.id);
-      if (m.error) p.reject(new CodexError(`${p.method}: ${m.error.message || JSON.stringify(m.error)}`, 'rpc'));
-      else p.resolve(m.result);
-      return;
-    }
-    if (m.id != null && m.method) {                     // 서버가 우리에게 묻는 요청
-      Promise.resolve().then(() => this.h.onRequest(m)).then(
-        result => this._write({ id: m.id, result: result === undefined ? {} : result }),
-        err => this._write({ id: m.id, error: { code: (err && err.rpcCode) || -32601, message: (err && err.message) || '지원하지 않는 요청이에요' } }));
-      return;
-    }
-    if (m.method && this.h.onNotification) this.h.onNotification(m);
-  }
-
-  close() {
-    this.alive = false;
-    try { this.cp.stdin.end(); } catch (_) { /* 이미 닫힘 */ }
-    try { this.cp.kill(); } catch (_) { /* 이미 종료 */ }
-  }
-}
-
 /* ---------- 어댑터 ---------- */
 function createCodex(opts) {
   opts = opts || {};
   const outDir = opts.outDir || process.cwd();
   const canAccess = opts.canAccess || (() => false);
   const webSearch = opts.webSearch || 'live';
+  let closed = false;
   let rpc = null, starting = null, active = null;
   const loaded = new Set();
 
@@ -148,13 +60,14 @@ function createCodex(opts) {
     if (rpc && rpc.alive) return rpc;
     if (starting) return starting;
     starting = (async () => {
-      const r = new Rpc(spec(), { onRequest, onNotification, onExit });
+      const r = new Rpc(spec(), { onRequest, onNotification, onExit, onLog: opts.logger ? opts.logger.rpc('codex') : null }, { label: 'codex' });
       loaded.clear();
       await r.start();
       try {
         await r.request('initialize', { clientInfo: { name: 'hunchtrail', title: 'HunchTrail', version: pkg.version }, capabilities: null }, 20000);
       } catch (e) { r.close(); throw e; }
       r.notify('initialized');
+      if (closed) { r.close(); throw new EngineError('연결을 닫았어요', 'closed'); }   // 시작하는 동안 close()가 불렸다
       rpc = r;
       return r;
     })();
@@ -309,6 +222,7 @@ function createCodex(opts) {
   }
 
   async function close() {
+    closed = true;
     const r = rpc; rpc = null; loaded.clear();
     if (active) { const a = active; active = null; a.fail(new CodexError('Codex 연결을 닫았어요', 'closed')); }
     if (r) r.close();

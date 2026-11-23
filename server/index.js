@@ -96,6 +96,8 @@ async function start(opts) {
       let m;
       if (method === 'POST' && (m = p.match(/^\/api\/intents\/([^/]+)\/cancel$/))) { await readBody(req); return send(res, 200, done(app.cancelIntent(decodeURIComponent(m[1])))); }
       if (method === 'POST' && p === '/api/session') return send(res, 200, done(app.newSession(await readBody(req))));
+      if (method === 'POST' && p === '/api/engine/health') { await readBody(req); app.refreshHealth(app.session.engine ? [app.session.engine] : require('./app').REAL_ENGINES.filter(id => app.factories[id])); return send(res, 200, { ok: true }); }
+      if (method === 'GET' && p === '/api/diagnostics') return send(res, 200, { ok: true, text: app.diagnostics() });
       if (method === 'POST' && p === '/api/project') return send(res, 200, done(app.startProject(await readBody(req))));
 
       if (method === 'GET' && p === '/api/export/xlsx') {

@@ -27,7 +27,7 @@ class Store {
     this.outDir = path.join(this.dir, 'out');
     this.file = { trail: path.join(this.dir, 'trail.json'), chat: path.join(this.dir, 'chat.json'), session: path.join(this.dir, 'session.json') };
     this.onExternalChange = opts.onExternalChange || (() => {});
-    this.defaultEngine = opts.defaultEngine || 'mock';
+    this.defaultEngine = opts.defaultEngine === undefined ? 'mock' : opts.defaultEngine;
     this.rev = 0;
     this.T = null; this.chat = null; this.session = null;
     this._dirty = new Set();

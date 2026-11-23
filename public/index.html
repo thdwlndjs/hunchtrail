@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>HunchTrail — Workspace (Prototype v6)</title>
+<title>HunchTrail</title>
 <style>
   :root{--ink:#0a0a0a;--text:#262626;--sub:#525252;--muted:#8a8a8a;--line:#e6e6e6;--line2:#d4d4d4;--bg:#fdfdfd;--soft:#f5f5f5;--hover:#f0f0f0;--sel:#ebebeb;--blue:#3B82F6;--teal:#38BEC6;--teal-bg:rgba(56,190,198,.15);--amber:#b7791f}
   *{box-sizing:border-box}html,body{height:100%;margin:0}[hidden]{display:none!important}
@@ -113,6 +113,18 @@
   /* stage */
   .startscr{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px}
   .startscr[hidden]{display:none}
+  .engscr{z-index:40;overflow:auto;align-items:flex-start;padding-top:48px}
+  .engcard{width:min(620px,100%);gap:14px}
+  .engopt{border:1px solid var(--line2);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;background:var(--bg)}
+  .engopt .eh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .engopt .en{font-size:16px;font-weight:600;color:var(--ink)}
+  .engopt .ed{font-size:13px;color:var(--sub);line-height:1.6}
+  .engopt .es{font-size:12.5px;display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:var(--soft);color:var(--sub)}
+  .engopt .es i{width:7px;height:7px;border-radius:50%;background:#bdbdbd;display:inline-block}
+  .engopt .es.ok i{background:#22a55b}.engopt .es.bad i{background:#d9534f}.engopt .es.wait i{background:#e0a030}
+  .engopt .er{display:flex;justify-content:flex-end;gap:8px}
+  .engopt button:disabled{opacity:.45;cursor:not-allowed}
+  .engfoot{display:flex;gap:8px;flex-wrap:wrap}
   .startcard{width:min(560px,100%);display:flex;flex-direction:column;gap:12px}
   .startcard h2{margin:0;font-size:22px;font-weight:650;color:var(--ink)}
   .startcard p{margin:0;font-size:14px;line-height:1.7;color:var(--sub)}
@@ -316,7 +328,7 @@
       <button class="vtab" data-view="brief">Opportunity Brief</button>
     </nav>
     <div class="hright">
-      <span class="proto">PROTOTYPE v6 · 에이전트 시뮬레이션</span>
+      <span class="proto" id="protoTag" hidden>개발용 · mock 엔진</span>
       <button class="pill cnt" id="cntPill" title="빈 곳·재확인 보기"><i class="led"></i><span id="cntText"></span></button>
       <button class="pill" id="agentPill" aria-haspopup="true" aria-expanded="false"><i class="led" id="agentLed"></i><span id="agentPillText"></span><span aria-hidden="true" style="color:var(--muted)">▾</span></button>
       <button class="tbtn" id="startBtn">새로 시작</button>
@@ -333,6 +345,9 @@
     </aside>
     <div class="rh" id="hTree" title="드래그해 폭 조절 · 더블클릭하면 기본 폭" role="separator" aria-orientation="vertical" aria-label="목차 폭 조절"></div>
     <main class="stage" id="stage">
+      <div class="startscr engscr" id="engineScr" hidden>
+        <div class="startcard engcard" id="engineBox"></div>
+      </div>
       <div class="startscr" id="startScr" hidden>
         <form class="startcard" id="startForm">
           <h2>직감 한 줄로 시작</h2>
@@ -414,9 +429,9 @@ const short=(t,n)=>{n=n||16;t=t||'';return t.length>n?t.slice(0,n)+'…':t};
 const nodes=[];
 let brief={title:'',s:[],pitch:'',updated:'',atMut:0},briefSections=[];
 let intents=[],thread=[],judgments=[],mut=0;
-let conn='mock',session=1,freshSession=false,engineInfo={status:'ready',available:[],table:{}};
+let conn=null,session=1,freshSession=false,engineInfo={status:'ready',available:[],table:{},healths:{}},engineLoaded=false;
 let selected=null;
-const connInfo=()=>CONN[conn]||{agent:'',label:'연결 중…',via:'',desc:''};
+const connInfo=()=>CONN[conn]||{agent:'',label:engineLoaded&&!conn?'엔진을 골라주세요':'연결 중…',via:'',desc:''};
 let view='canvas',filter='all',running=null,toastT,panelOpen=false,panelWide=false,plusOpen=false,lastApproved=null,mentionOn=true,inlineEdit=null,inlineSnap=null,batchOpen=false;
 const collapsed=new Set(),openThink=new Set(),openPay=new Set();
 let V={x:0,y:0,k:1};
@@ -458,7 +473,7 @@ function applyChat(c){
   if(c.seq<seqC)return;seqC=c.seq;
   intents=c.intents;thread=c.thread;running=intents.find(i=>i.status==='running')||null;
   renderAll()}
-function applyEngine(e){conn=e.id;session=e.session;freshSession=e.fresh;engineInfo=e;CONN=e.table||{};renderAll()}
+function applyEngine(e){conn=e.id;session=e.session;freshSession=e.fresh;engineInfo=e;engineLoaded=true;CONN=e.table||{};const pt=$('protoTag');if(pt){pt.hidden=!e.dev;pt.textContent='개발용 · mock 엔진'}renderAll()}
 function connect(){
   const es=new EventSource('/api/events');
   es.addEventListener('trail',e=>applyTrail(JSON.parse(e.data)));
@@ -490,6 +505,19 @@ function sendEdit(n){const v=dirty.get(n.id);const p=act('edit',n.id,{patch:{tit
 function commitEdit(n){if(n&&node(n.id))sendEdit(n)}
 let saveT;function saveSoon(n){clearTimeout(saveT);if(!n||n.status!=='draft')return;saveT=setTimeout(()=>{if(node(n.id)&&n.status==='draft')sendEdit(n)},300)}
 function setStance(n,v){if(n.stance===v)return;n.stance=v;markDirty(n);sendEdit(n)}
+/* ---------- 엔진 선택 · 진단 ---------- */
+const ENG_ORDER=['codex','hermes','claude','mock'];
+const HEALTH_CLS={ok:'ok','not-installed':'bad','not-logged-in':'bad',limit:'bad',error:'bad',checking:'wait',unknown:'wait'};
+const HEALTH_HINT={codex:'Codex는 터미널에서 npm i -g @openai/codex 로 설치하고 codex login 으로 로그인해요.',hermes:'헤르메스를 설치하고 GPT 연결을 마친 뒤 다시 확인하세요.',claude:'터미널에서 claude 로 로그인하거나 ANTHROPIC_API_KEY를 설정하세요.'};
+function engineStatusChip(id){const h=(engineInfo.healths||{})[id]||{state:'unknown',text:'확인 전'};const c=el('span','es '+(HEALTH_CLS[h.state]||'wait'));c.append(el('i'),document.createTextNode(h.text||h.state));return c}
+function drawEngineScreen(){const B=$('engineBox');B.replaceChildren();
+  B.append(el('h2',null,'엔진을 골라주세요'),el('p',null,'조사와 정리를 실제로 해 줄 엔진이에요. 한 프로젝트는 엔진 하나로 이어가고, 나중에 위쪽 엔진 메뉴에서 바꿀 수 있어요.'));
+  ENG_ORDER.filter(id=>(engineInfo.available||[]).includes(id)).forEach(id=>{const c=(engineInfo.table||{})[id]||{label:id,desc:''};const h=(engineInfo.healths||{})[id]||{};
+    const o=el('div','engopt');const hd=el('div','eh');hd.append(el('span','en',c.label),engineStatusChip(id));o.append(hd,el('div','ed',c.desc));
+    if(h.state&&h.state!=='ok'&&h.state!=='checking'&&HEALTH_HINT[id])o.append(el('div','ed',HEALTH_HINT[id]));
+    const r=el('div','er');const b=bt('이 엔진으로 시작','sbtn dark',()=>{post('/api/session',{engine:id})});b.disabled=h.state!=='ok';b.title=h.state==='ok'?'':'상태가 연결됨일 때 고를 수 있어요';r.append(b);o.append(r);B.append(o)});
+  const f=el('div','engfoot');f.append(bt('상태 다시 확인','sbtn',()=>{post('/api/engine/health',{});toast('엔진 상태를 다시 확인하는 중…')}),bt('진단 정보 복사','sbtn',copyDiag));B.append(f)}
+async function copyDiag(){try{const j=await api('GET','/api/diagnostics');try{await navigator.clipboard.writeText(j.text);toast('진단 정보를 복사했어요. 문제를 알릴 때 붙여 넣어 주세요')}catch(_){const w=window.open('','_blank');if(w){w.document.title='진단 정보';const pre=w.document.createElement('pre');pre.textContent=j.text;pre.style.whiteSpace='pre-wrap';w.document.body.append(pre);toast('클립보드를 쓸 수 없어 새 탭에 띄웠어요')}else toast('복사하지 못했어요')}}catch(e){toast(e.message)}}
 /* ---------- 엔진 요청 ---------- */
 function createIntent(type,targetId,text){plusOpen=false;forceScroll=true;post('/api/intents',{type,target:targetId,text})}
 function fillGaps(){post('/api/intents',{type:'research',targets:'gaps'})}
@@ -696,7 +724,8 @@ function agentMsg(it){const a=el('div','a');const c=connInfo();
   if(it.rejected&&it.rejected.length){const tot=it.rejected.reduce((x,r)=>x+(r.n||1),0);const rb=el('div','rejbox');rb.append(el('b',null,`제안 ${tot}개는 넣지 못했어요`),document.createTextNode(' · 나머지는 반영했어요'));const ul=el('ul');it.rejected.forEach(r=>ul.append(el('li',null,`${r.what}: ${r.why}`)));rb.append(ul);a.append(rb)}
   const t=node(it.target);const o=it.out||{};const p=el('p');const ln=id=>{const n=node(id);return bt(n?n.title||'제목 없음':'(거절됨)','lk'+(n?'':' gone'),()=>{if(n)select(n.id)})};
   if(it.status==='failed'){p.textContent=it.error||'작업을 마치지 못했어요.';a.append(p);if(it.raw){const dd=el('details','payload');dd.append(el('summary',null,'엔진 응답 원문 보기'),el('pre',null,it.raw));a.append(dd)}return a}
-  if(it.type==='brief'){p.textContent=`Brief와 근거표를 갱신했어요. 빈 곳 ${o.g||0}개와 재확인 ${o.r||0}개는 핵심 불확실성에 넣었어요.`;a.append(p);
+  if(it.type==='brief'&&!(o.kind==='brief')){p.textContent='Brief를 갱신하지 못했어요. 이전 Brief가 그대로예요. 위에 넣지 못한 이유가 있어요.';a.append(p);return a}
+  if(it.type==='brief'){p.textContent=`Brief와 근거표를 갱신했어요. 빈 곳 ${o.g||0}개와 재확인 ${o.r||0}개는 ⑥ 시장성 판단의 미확인 사항에 넣었어요.`;a.append(p);
     const q=el('div','qline');q.append(bt('Brief 열기','sbtn',()=>switchView('brief')),bt('근거표 열기','sbtn',()=>switchView('table')),bt('엑셀로 받기','sbtn',exportXlsx),bt('PPT로 받기','sbtn',exportPpt));a.append(q);return a}
   if(it.type==='ppt'){const fl=(it.out&&it.out.files)||[];if(!fl.length){p.textContent='엔진이 .pptx를 만들지 않았어요.';a.append(p);return a}p.textContent='PPT를 만들었어요.';a.append(p);const q=el('div','qline');fl.forEach(n=>{const l=el('a','sbtn dark',n);l.href='/api/files/'+encodeURIComponent(n);l.download=n;l.style.textDecoration='none';q.append(l)});a.append(q);return a}
   if(o.kind==='suggest'){p.textContent='근거를 찾는 요청 같아요. 근거 규칙(출처·연도, 직접/대체 구분, 반박 탐색)을 적용하려면 /조사로 찾는 게 좋아요.';a.append(p);
@@ -744,11 +773,11 @@ function drawTable(){fillProps('t');
 function renderHeader(){const c=connInfo();const sd=node('s');$('projName').textContent=sd?sd.title:'';$('projName').title=sd?sd.title:'';$('agentPillText').textContent=c.label;$('agentLed').className='led'+(running?' busy':'');
   const q=intents.filter(i=>i.status==='queued').length;$('chatSub').textContent=running?'작업 중…':q?`대기 ${q}건 · ${c.via}`:`${c.agent} · 세션 ${session}`+((engineInfo.health&&!['ok','unknown'].includes(engineInfo.health.state))?' · '+engineInfo.health.text:'');
   const {g,r}=counts();$('cntText').textContent=`빈 곳 ${g} · 재확인 ${r}`}
-function renderMenu(){const m=$('agentMenu');m.replaceChildren();Object.entries(CONN).forEach(([k,c])=>{const b=el('button','mopt'+(k===conn?' on':''));b.type='button';b.append(el('i','led'));const t=el('span');t.append(el('b',null,c.label),el('small',null,c.desc));b.append(t);
+function renderMenu(){const m=$('agentMenu');m.replaceChildren();Object.entries(CONN).forEach(([k,c])=>{const b=el('button','mopt'+(k===conn?' on':''));b.type='button';b.append(el('i','led'));const t=el('span');const hh=(engineInfo.healths||{})[k];t.append(el('b',null,c.label),el('small',null,c.desc+(hh&&hh.text?' · '+hh.text:'')));b.append(t);
   if(!(engineInfo.available||[]).includes(k)){b.disabled=true;b.title='아직 연결하지 않았어요';b.style.opacity='.5'}b.addEventListener('click',()=>{m.hidden=true;if(conn!==k){forceScroll=true;post('/api/session',{engine:k})}});m.append(b)});
-  m.append(el('div','mnote','이 화면은 로컬 서버를 거쳐 엔진(app-server · ACP · Agent SDK)과 이어집니다. 회색 항목은 아직 연결하지 않은 엔진이에요.'))}
+  m.append(el('div','mnote','이 화면은 로컬 서버를 거쳐 엔진과 이어집니다. 문제가 생기면 진단 정보를 복사해서 알려 주세요.'));const mf=el('div','engfoot');mf.style.padding='6px 10px';mf.append(bt('상태 다시 확인','sbtn',()=>{post('/api/engine/health',{});m.hidden=true;toast('엔진 상태를 다시 확인하는 중…')}),bt('진단 정보 복사','sbtn',()=>{m.hidden=true;copyDiag()}));m.append(mf)}
 /* ---------- render all ---------- */
-function renderAll(){const empty=!node('s');$('startScr').hidden=!empty;if(empty){renderHeader();renderThread();renderMenu();return}if(view==='canvas')drawCanvas();if(view==='brief')drawBrief();if(view==='table')drawTable();
+function renderAll(){const noEng=engineLoaded&&!engineInfo.id;$('engineScr').hidden=!noEng;if(noEng)drawEngineScreen();const empty=!node('s');$('startScr').hidden=!empty||noEng;if(empty||noEng){renderHeader();renderThread();renderMenu();return}if(view==='canvas')drawCanvas();if(view==='brief')drawBrief();if(view==='table')drawTable();
   renderTree();renderThread();renderComposer();renderPanel();renderBar();renderProgress();renderHeader();nodes.forEach(n=>{delete n.appear});
   if(inlineEdit){const a=document.activeElement;const busy=a&&a!==document.body&&a.isConnected&&['INPUT','TEXTAREA'].includes(a.tagName);const i=document.querySelector('.nd input');if(i&&!busy){i.focus();const L=i.value.length;try{i.setSelectionRange(L,L)}catch(_){}}}}
 /* ---------- start / reset ---------- */

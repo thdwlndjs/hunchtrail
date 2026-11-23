@@ -274,3 +274,13 @@ CLAUDE.md의 열린 질문 셋 중 "엔진이 trail.json을 직접 쓰게 할지
 - 실패: `turn/completed`의 `status:'failed'`와 `error.codexErrorInfo`(예: `usageLimitExceeded`).
 - 웹 검색: 설정 키 `web_search` = `disabled | cached | indexed | live`. 스레드 시작 때 `config:{web_search:'live'}`로 준다.
 - **아직 확인 못 한 것(한도 소진):** `OPS_SCHEMA` strict 통과, 웹 검색+출력 스키마 같은 턴, `config.web_search`가 실제로 켜지는지, 승인 요청의 실제 모양.
+
+---
+
+## 9. 헤르메스 · Claude 어댑터와 배포 전 결정 (5-4 · 5-5)
+
+- **엔진 선택:** 팀원용 실행(`npx hunchtrail`)은 첫 실행에서 직감 입력 전에 엔진 선택 화면을 띄운다(Codex·헤르메스·Claude, 상태 표시). 고른 엔진은 `session.json`에 저장한다. mock은 `--dev`(또는 `HUNCHTRAIL_DEV=1`)로 실행할 때만 보인다.
+- **헤르메스(ACP):** `hermes acp`를 JSON-RPC 2.0으로 연결한다(`server/engines/hermes.js`). 출력 스키마가 없어서 최종 텍스트에서 JSON 블록을 꺼낸다(`ops.parseOps`). ACP에는 샌드박스 모드가 없어서 권한 요청에 대한 답으로 지킨다: `read`는 read·search·fetch·think 종류만(읽는 경로는 `.hunchtrail/` 안), `write`는 edit을 `out/` 안에만 허용하고 실행은 항상 거절한다. fs·terminal 능력은 내주지 않는다. **이 PC에 헤르메스가 없어서 표준 ACP 모양의 가짜 서버로만 시험했다.** GPT 연결 방식, 웹 검색 도구, PPT 생성 가능 여부는 설치된 PC에서 확인해야 한다.
+- **Claude(Agent SDK):** `@anthropic-ai/claude-agent-sdk`(`server/engines/claude.js`). 로그인은 Claude Code의 로그인(구독)이나 `ANTHROPIC_API_KEY`를 SDK가 그대로 쓴다(hunchtrail은 키를 다루지 않는다). `settingSources: []`로 사용자 설정·개인 스킬·CLAUDE.md를 읽지 않는다. 구조화 출력은 `outputFormat: json_schema`(실제 모델에서 `OPS_SCHEMA`가 통과함). 읽기 턴의 도구는 `WebSearch·WebFetch·Read·Grep·Glob`뿐이고 Read·Grep·Glob은 `canUseTool`로 `.hunchtrail/` 안만 허용한다. PPT 턴은 `Write·Edit`를 `out/` 안에만 허용하고, `Bash`는 경로를 읽는 어림 규칙(`..`·`~`·밖의 절대 경로·삭제·설치·네트워크 거절)으로 거른다. Bash 규칙은 샌드박스가 아니다. 마지막 안전망은 턴 종료 상태 파일 검증이다.
+- **PPT 스킬:** SDK 격리 모드의 기본 스킬 목록에는 pptx 스킬이 없다. 개인·계정 스킬은 사람마다 달라서 쓰지 않는다. 대신 모델이 `python`으로 `.pptx`를 만든다(실제 호출에서 `python-pptx`로 만들어 냈다). `pip install`은 거절하므로 `python-pptx`가 미리 설치되어 있어야 한다.
+- **로그·진단:** 엔진과 주고받은 메시지를 `.hunchtrail/logs/engine-YYYY-MM-DD.log`에 남긴다(토큰·키·이메일은 가리고 긴 문자열은 앞부분만, 5MB 넘으면 돌리고 7일 지난 것은 지운다). 화면의 "진단 정보 복사"는 버전·엔진 상태·최근 요청과 오류·최근 로그를 모아 준다. 노드 제목이나 근거 같은 사업 내용은 넣지 않는다.
