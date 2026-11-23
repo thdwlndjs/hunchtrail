@@ -234,7 +234,7 @@ async function codexBoot(env, dir) {
 const done = async (t, id) => waitFor(async () => { const i = (await t.get('/api/state')).json.chat.intents.find(x => x.id === id); return i && !['queued', 'running'].includes(i.status) ? i : null; });
 
 test('서버 + Codex: /조사 제안이 draft로 들어오고 payload·읽기 전용 정책이 엔진에 간다', async () => {
-  const ops = { reply: '찾았어요', create: [{ ref: 0, kind: 'question', parent: 'h1', title: '새 검증', fields: { main: 'm' }, stance: null }], revise: [], brief: null, suggest: null };
+  const ops = { reply: '찾았어요', create: [{ ref: 0, kind: 'question', parent: 'h1', title: '새 검증', fields: { main: 'm' } }], revise: [], brief: null, suggest: null };
   const t = await codexBoot({ FAKE_CODEX_REPLY: JSON.stringify(ops) });
   try {
     const r = await t.post('/api/intents', { type: 'research', target: 'h1' });

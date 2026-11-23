@@ -25,7 +25,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 function evSpec(parent, stance, parentRef) {
   const sup = stance !== 'refutes';
   return {
-    kind: 'evidence', parent, parentRef: parentRef == null ? null : parentRef, stance,
+    kind: 'evidence', parent, parentRef: parentRef == null ? null : parentRef,
     title: sup ? '예시 근거: 지지 자료 요약' : '예시 근거: 반박 자료 요약',
     fields: {
       main: sup ? '(시뮬레이션) 대상 주장을 지지하는 자료 요약' : '(시뮬레이션) 대상 주장이 성립하지 않는 사례 요약',
@@ -33,6 +33,7 @@ function evSpec(parent, stance, parentRef) {
       source: '시뮬레이션 출처(실제 조사 아님) · 2025',
       link: sup ? '① (시뮬레이션) 위 주장의 핵심 가정을 직접 보여줌' : '⑤ (시뮬레이션) 위 주장이 깨지는 조건을 보여줌',
       limit: '(시뮬레이션) 표본·지역 한정',
+      stance: sup ? 'supports' : 'refutes',
     },
   };
 }
@@ -65,7 +66,7 @@ function emptyFill(kind, t) {
 // 반환: { create: [spec...], revise: [{id,...}] } (spec.parentRef는 create 배열의 인덱스)
 function researchOps(T, t) {
   const create = [], revise = [];
-  const hasDraft = (id, stance) => core.children(T, id).some(c => c.status === 'draft' && c.kind === 'evidence' && (!stance || c.stance === stance));
+  const hasDraft = (id, stance) => core.children(T, id).some(c => c.status === 'draft' && c.kind === 'evidence' && (!stance || core.stanceOf(c) === stance));
   const add = s => { create.push(s); return create.length - 1; };
   if (t.kind === 'evidence') {
     const f = {};
@@ -83,16 +84,16 @@ function researchOps(T, t) {
       revise.push({ id: e.id, fields: f, verdict: i % 2 ? 'exclude' : 'keep', note: i % 2 ? '제외 후보: 바뀐 주장과 더는 맞지 않아요.' : '유지: 바뀐 주장과 여전히 맞아요.' + (Object.keys(f).length ? ' 빈 칸도 채웠어요.' : '') });
     });
     if (!ev.length && !hasDraft(t.id)) add(evSpec(t.id, 'supports'));
-    if (!ev.some(e => e.stance === 'refutes') && !hasDraft(t.id, 'refutes')) add(evSpec(t.id, 'refutes'));
+    if (!ev.some(e => core.stanceOf(e) === 'refutes') && !hasDraft(t.id, 'refutes')) add(evSpec(t.id, 'refutes'));
     return { create, revise };
   }
   if (t.kind === 'hypothesis') {
     const qs = core.liveKids(T, t.id);
     qs.filter(q => q.status === 'recheck').forEach(q => revise.push({ id: q.id, fields: {}, verdict: 'keep', note: '유지: 바뀐 가설에도 필요한 검증 항목이에요.' }));
     if (!qs.length) { const qi = add(qSpec(t.id, false)); add(evSpec(null, 'supports', qi)); add(evSpec(null, 'refutes', qi)); }
-    else if (!core.evidenceUnder(T, t.id).some(e => e.stance === 'refutes')) {
+    else if (!core.evidenceUnder(T, t.id).some(e => core.stanceOf(e) === 'refutes')) {
       const q0 = qs.find(q => q.kind === 'question');
-      if (q0) { if (!core.liveKids(T, q0.id).some(e => e.stance === 'refutes') && !hasDraft(q0.id, 'refutes')) add(evSpec(q0.id, 'refutes')); }
+      if (q0) { if (!core.liveKids(T, q0.id).some(e => core.stanceOf(e) === 'refutes') && !hasDraft(q0.id, 'refutes')) add(evSpec(q0.id, 'refutes')); }
       else { const qi = add(qSpec(t.id, true)); add(evSpec(null, 'refutes', qi)); }
     }
     return { create, revise };
@@ -127,15 +128,15 @@ function startOps(T, meta) {
   if (!expand) ops.revise.push({ id: 's', title: `고객 문제 한 줄: ${core.short(text, 14)} (시뮬레이션)`, fields: { main: `직감의 형태: 해결책 아이디어(시뮬레이션). 사용자와 지불자를 나눠 봤어요. 지역은 정해지지 않아 국내로 둬요. 원문: ${text}` }, verdict: null, note: '직감을 출발점으로 정리한 제안이에요.' });
   picked.forEach(([title, who]) => {
     const ref = ops.create.length;
-    ops.create.push({ ref, kind: 'perspective', parent: 's', parentRef: null, title, fields: { main: `누구: ${who} · 상황: (시뮬레이션) · 불편: (시뮬레이션)`, why: '기존: (시뮬레이션) / LG: (시뮬레이션) / 채널: 리뷰·커뮤니티' }, stance: null });
-    ops.create.push({ ref: ref + 1, kind: 'hypothesis', parent: null, parentRef: ref, title: `${who}이(가) 이 불편을 실제로 겪고 돈을 낸다`, fields: { main: `${who}이(가) 실제로 불편을 겪고 지불한다`, link: '이 관점의 사용자·지불자 구분에서 이어져요', falsify: '인터뷰 10곳 중 3곳 미만이 불편을 말하면 틀린 것' }, stance: null });
+    ops.create.push({ ref, kind: 'perspective', parent: 's', parentRef: null, title, fields: { main: `누구: ${who} · 상황: (시뮬레이션) · 불편: (시뮬레이션)`, why: '기존: (시뮬레이션) / LG: (시뮬레이션) / 채널: 리뷰·커뮤니티' } });
+    ops.create.push({ ref: ref + 1, kind: 'hypothesis', parent: null, parentRef: ref, title: `${who}이(가) 이 불편을 실제로 겪고 돈을 낸다`, fields: { main: `${who}이(가) 실제로 불편을 겪고 지불한다`, link: '이 관점의 사용자·지불자 구분에서 이어져요', falsify: '인터뷰 10곳 중 3곳 미만이 불편을 말하면 틀린 것' } });
   });
   ops.reply = expand ? '겹치지 않는 관점을 더 냈어요. (시뮬레이션)' : '직감은 해결책 아이디어예요. 거꾸로 짚은 고객 문제로 관점을 냈어요. (시뮬레이션)';
   return ops;
 }
 function terrainOps(T) {
   const have = core.children(T, 's').filter(c => c.kind === 'evidence').length;
-  const mk = (i, sec, title, extra) => ({ ref: i, kind: 'evidence', parent: 's', parentRef: null, title, stance: 'supports', fields: Object.assign({ main: '(시뮬레이션) 지형 조사 결과', source: '시뮬레이션 출처(실제 조사 아님) · 2025', link: sec + ' (시뮬레이션) 이 영역에 이미 있는 것', limit: '(시뮬레이션) 확인 범위 한정' }, extra || {}) });
+  const mk = (i, sec, title, extra) => ({ ref: i, kind: 'evidence', parent: 's', parentRef: null, title, fields: Object.assign({ stance: 'supports', main: '(시뮬레이션) 지형 조사 결과', source: '시뮬레이션 출처(실제 조사 아님) · 2025', link: sec + ' (시뮬레이션) 이 영역에 이미 있는 것', limit: '(시뮬레이션) 확인 범위 한정' }, extra || {}) });
   return { reply: 'A 이미 존재하는 시장, B LG 동향, C 특허·초기 신호를 봤어요. (시뮬레이션)', create: [
     mk(0, '③', `지형 ${have + 1}: 유사 제품·서비스와 대체재`, { num: '(시뮬레이션) 출시 2023' }),
     mk(1, '④', `지형 ${have + 2}: 경쟁사 규모`, { num: '(시뮬레이션) 매출 N억' }),
@@ -146,9 +147,9 @@ function lensOps(T, meta) {
   const t = core.node(T, meta.targetId) || core.node(T, 's');
   const name = LENS_NAME[meta.lens] || '현실점검';
   const ops = { reply: `${name} 렌즈로 봤어요. (시뮬레이션)`, create: [], revise: [{ id: t.id, title: null, fields: {}, verdict: null, note: `(${name} 시뮬레이션) 약점: 누가 협조하고 누가 돈을 내는지가 아직 비어 있어요.` }], brief: null, suggest: null };
-  if (t.kind === 'perspective') ops.create.push({ ref: 0, kind: 'hypothesis', parent: t.id, parentRef: null, title: `(${name}) 반박 가설: 사용자는 있지만 돈 낼 사람이 없다`, fields: { main: '(시뮬레이션) 반박 가설', link: '약점 점검에서 이어져요', falsify: '(시뮬레이션) 지불 사례가 3곳 이상이면 틀린 것' }, stance: null });
-  else if (t.kind === 'hypothesis' && t.parent) ops.create.push({ ref: 0, kind: 'hypothesis', parent: t.parent, parentRef: null, title: `(${name}) 대안 가설: 다른 사용자가 먼저다`, fields: { main: '(시뮬레이션) 대안 가설', link: '약점 점검에서 이어져요', falsify: '(시뮬레이션) 반증 조건' }, stance: null });
-  else if (t.kind === 'seed') ops.create.push({ ref: 0, kind: 'perspective', parent: 's', parentRef: null, title: `(${name}) 대안 관점: 문제를 거꾸로 본다`, fields: { main: '(시뮬레이션) 대안 관점', why: '기존: (시뮬레이션)' }, stance: null });
+  if (t.kind === 'perspective') ops.create.push({ ref: 0, kind: 'hypothesis', parent: t.id, parentRef: null, title: `(${name}) 반박 가설: 사용자는 있지만 돈 낼 사람이 없다`, fields: { main: '(시뮬레이션) 반박 가설', link: '약점 점검에서 이어져요', falsify: '(시뮬레이션) 지불 사례가 3곳 이상이면 틀린 것' } });
+  else if (t.kind === 'hypothesis' && t.parent) ops.create.push({ ref: 0, kind: 'hypothesis', parent: t.parent, parentRef: null, title: `(${name}) 대안 가설: 다른 사용자가 먼저다`, fields: { main: '(시뮬레이션) 대안 가설', link: '약점 점검에서 이어져요', falsify: '(시뮬레이션) 반증 조건' } });
+  else if (t.kind === 'seed') ops.create.push({ ref: 0, kind: 'perspective', parent: 's', parentRef: null, title: `(${name}) 대안 관점: 문제를 거꾸로 본다`, fields: { main: '(시뮬레이션) 대안 관점', why: '기존: (시뮬레이션)' } });
   return ops;
 }
 

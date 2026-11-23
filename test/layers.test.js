@@ -128,7 +128,7 @@ test('관점 넓히기: start.md를 붙이고 [요청]은 "3번과 4번만 해�
 
 test('근거는 출발 관찰 아래에도 붙고, 가설을 고쳐도 그 근거는 재확인으로 바뀌지 않는다', () => {
   const T = { nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 };
-  T.nodes.push(core.mk('ev-s', 'evidence', 's', '지형: 유사 제품', { main: 'm', source: 'src', link: '③ 연결', num: '2023' }, { stance: 'supports' }));
+  T.nodes.push(core.mk('ev-s', 'evidence', 's', '지형: 유사 제품', { main: 'm', source: 'src', link: '③ 연결', num: '2023', stance: 'supports' }));
   const fx = { thread: [], toast: null };
   core.edit(T, fx, 'h2', { title: '원격 정비 가설(고침)' });
   assert.equal(core.node(T, 'e1').status, 'recheck');                               // 가설 아래는 전파
@@ -143,9 +143,9 @@ test('근거는 출발 관찰 아래에도 붙고, 가설을 고쳐도 그 근�
 
 test('빈 곳 판정·근거표·재확인 대상이 출발 관찰 아래 근거를 제대로 다룬다', () => {
   const T = { nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 };
-  T.nodes.push(core.mk('ev-a', 'evidence', 's', '유사 제품', { main: 'm', source: 'src', link: '③ 시장', num: '2023' }, { stance: 'supports' }));
-  T.nodes.push(core.mk('ev-b', 'evidence', 's', 'LG 특허', { main: 'm', source: 'src', link: '⑦ LG', num: '출원 3건' }, { stance: 'supports' }));
-  T.nodes.push(core.mk('ev-c', 'evidence', 's', '출처 없음', { main: 'm', link: '④ 규모' }, { stance: 'supports' }));
+  T.nodes.push(core.mk('ev-a', 'evidence', 's', '유사 제품', { main: 'm', source: 'src', link: '③ 시장', num: '2023', stance: 'supports' }));
+  T.nodes.push(core.mk('ev-b', 'evidence', 's', 'LG 특허', { main: 'm', source: 'src', link: '⑦ LG', num: '출원 3건', stance: 'supports' }));
+  T.nodes.push(core.mk('ev-c', 'evidence', 's', '출처 없음', { main: 'm', link: '④ 규모', stance: 'supports' }));
   assert.equal(core.gapOf(T, core.node(T, 'ev-a')), null);
   assert.equal(core.gapOf(T, core.node(T, 'ev-c')).text, '출처 없음');
   assert.equal(core.gapOf(T, core.node(T, 's')), null);
@@ -218,7 +218,7 @@ test('/지형: terrain.md와 research.md의 4번·5번만 문장 그대로 붙�
 test('/지형 결과가 출발 관찰이 아닌 곳에 붙거나 기존 노드를 고치려 하면 그 제안만 버린다', () => {
   const T = { nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 };
   const it = { id: 'i-t', type: 'terrain', target: 's', steps: [], results: [], revs: [], out: {} };
-  const ev = (parent, title) => ({ ref: null, kind: 'evidence', parent, parentRef: null, title, fields: { main: 'm' }, stance: 'supports' });
+  const ev = (parent, title) => ({ ref: null, kind: 'evidence', parent, parentRef: null, title, fields: { main: 'm', stance: 'supports' } });
   const r = applyOps(T, it, { create: [ev('s', '맞는 근거'), ev('q2', '검증 항목 아래 근거'), { ref: 1, kind: 'perspective', parent: 's', title: '관점', fields: {} }], revise: [{ id: 'h1', title: '바꿈', fields: {} }] }, { agent: 'T' });
   assert.equal(r.applied, 1); assert.equal(r.skipped, 3);
   assert.match(it.rejected.map(x => x.why).join('\n'), /지형 결과는 출발 관찰 바로 아래 근거만 받아요/);
@@ -313,7 +313,7 @@ test('다시보기 제안: 대안 가설은 create로, 약점은 대상의 메�
 test('자리를 못 찾아 거부된 제안도 본문을 저장하고 화면에서 펼쳐 볼 수 있다', async () => {
   const T = { nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 };
   const it = { id: 'i-x', type: 'research', target: 'h1', steps: [], results: [], revs: [], out: {} };
-  const ev = { ref: 0, kind: 'evidence', parent: 'h1', title: 'IDC: XR 시장 2025년', fields: { main: '출하량 증가', num: '1,000만 대', source: 'IDC 2025', link: '② 규모', limit: '미국만' }, stance: 'supports' };
+  const ev = { ref: 0, kind: 'evidence', parent: 'h1', title: 'IDC: XR 시장 2025년', fields: { main: '출하량 증가', num: '1,000만 대', source: 'IDC 2025', link: '② 규모', limit: '미국만', stance: 'supports' } };
   applyOps(T, it, { create: [ev], revise: [{ id: 'nope', title: 'x', fields: { main: 'y' }, note: 'n' }] }, { agent: 'T' });
   assert.equal(it.rejected.length, 2);
   assert.equal(it.rejected[0].op.title, 'IDC: XR 시장 2025년');
@@ -336,7 +336,7 @@ test('자리를 못 찾아 거부된 제안도 본문을 저장하고 화면에�
 
 test('거부된 제안 본문이 chat.json에 남는다 (서버 재시작 후에도)', async () => {
   const dir = tmpDir();
-  const bad = JSON.stringify({ reply: '', create: [{ ref: 0, kind: 'evidence', parent: 'h1', title: '자리 없는 근거', fields: { main: '본문 내용', source: '출처 A' }, stance: 'supports' }], revise: [], brief: null, suggest: null });
+  const bad = JSON.stringify({ reply: '', create: [{ ref: 0, kind: 'evidence', parent: 'h1', title: '자리 없는 근거', fields: { main: '본문 내용', source: '출처 A', stance: 'supports' } }], revise: [], brief: null, suggest: null });
   const mock = { dev: true, factories: { mock: () => ({ capabilities: {}, async open() { return { sessionId: 'f' }; }, async send() { return { status: 'completed', finalText: bad, files: [] }; }, cancel() {}, async close() {} }) } };
   let t = await boot(dir, mock);
   const it = await done(t, (await t.post('/api/intents', { type: 'research', target: 'h1' })).json.id);

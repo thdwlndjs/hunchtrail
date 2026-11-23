@@ -18,9 +18,9 @@ const SLOTS = {
   perspective: ['main', 'why'],
   hypothesis: ['main', 'link', 'falsify'],
   question: ['main', 'source'],
-  evidence: ['main', 'num', 'source', 'link', 'limit'],
+  evidence: ['main', 'num', 'source', 'link', 'limit', 'stance'],
 };
-const FIELD_KEYS = ['main', 'why', 'link', 'falsify', 'source', 'num', 'limit'];
+const FIELD_KEYS = ['main', 'why', 'link', 'falsify', 'source', 'num', 'limit', 'stance'];
 // Opportunity Brief의 결과 칸 ①~⑦. prompts/brief.md의 1번 "결과 보고 형식"과 같은 순서다.
 const BRIEF_SECTIONS = [
   { n: '①', label: '시장이 존재한다는 근거' },
@@ -33,6 +33,8 @@ const BRIEF_SECTIONS = [
 ];
 const NUMERALS = BRIEF_SECTIONS.map(x => x.n).join('');
 const STANCES = ['supports', 'refutes'];
+// 지지/반박은 근거 노드의 fields.stance 한 곳에만 둔다. 읽는 곳은 모두 이 함수를 쓴다.
+const stanceOf = n => (n && n.fields && STANCES.includes(n.fields.stance) ? n.fields.stance : null);
 const LIMITS = { title: 500, field: 5000 };
 
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -99,7 +101,7 @@ function gapOf(T, n) {
     if (!(n.fields.link || '').trim()) return { text: '연결 비어 있음', type: 'ask', ask: '상위 관점과 이어지는 이유를 채워줘' };
     if (!kids.length) return { text: '검증 항목 없음', type: 'research' };
     const ev = evidenceUnder(T, n.id);
-    if (ev.length && !ev.some(e => e.stance === 'refutes')) return { text: '반박 미탐색', type: 'research' };
+    if (ev.length && !ev.some(e => stanceOf(e) === 'refutes')) return { text: '반박 미탐색', type: 'research' };
   }
   if (n.kind === 'question' && !kids.length) return { text: '근거 없음', type: 'research' };
   if (n.kind === 'evidence') {
@@ -165,12 +167,38 @@ function cleanFields(kind, f) {
   if (!f || typeof f !== 'object') return out;
   const allowed = SLOTS[kind] || [];
   for (const k of allowed) {
+    if (k === 'stance') { if (STANCES.includes(f[k])) out[k] = f[k]; continue; }   // 지지/반박은 정해진 값만
     const v = cleanStr(f[k], LIMITS.field);
     if (v != null) out[k] = v;
   }
   return out;
 }
-const sameFields = (kind, a, b) => (SLOTS[kind] || []).every(k => ((a || {})[k] || '') === ((b || {})[k] || ''));
+const sameFields = (kind, a, b, skipStance) => (SLOTS[kind] || []).every(k => (skipStance && k === 'stance') || ((a || {})[k] || '') === ((b || {})[k] || ''));
+
+/*
+ * 읽기 단계의 정규화: 예전 trail.json은 stance가 노드 최상위에 있었다. 지금은 근거 노드의 fields.stance 하나만 쓴다.
+ * 우선순위: 둘 다 있으면 fields.stance가 이긴다 (새 구조가 기준). fields.stance가 없거나 값이 올바르지 않을 때만 최상위 값을 쓴다.
+ * 근거가 아닌 노드의 stance는 버린다. 정규화한 뒤에는 최상위 stance가 남지 않는다. 같은 입력에 몇 번을 돌려도 결과가 같다.
+ */
+function normalizeNode(n) {
+  if (!n || typeof n !== 'object') return n;
+  if (!n.fields || typeof n.fields !== 'object' || Array.isArray(n.fields)) n.fields = {};
+  const top = n.stance;
+  delete n.stance;
+  if (n.kind === 'evidence') {
+    if (!STANCES.includes(n.fields.stance)) { if (STANCES.includes(top)) n.fields.stance = top; else delete n.fields.stance; }
+  } else delete n.fields.stance;
+  if (n.rev && typeof n.rev === 'object') {
+    const rf = n.rev.fields && typeof n.rev.fields === 'object' && !Array.isArray(n.rev.fields) ? n.rev.fields : (n.rev.fields = {});
+    const rtop = n.rev.stance;
+    delete n.rev.stance;
+    if (n.kind === 'evidence') {
+      if (!STANCES.includes(rf.stance)) { if (STANCES.includes(rtop)) rf.stance = rtop; else delete rf.stance; }
+    } else delete rf.stance;
+  }
+  return n;
+}
+function normalizeTrail(nodes) { if (Array.isArray(nodes)) nodes.forEach(normalizeNode); return nodes; }
 
 /* ---------- 사람의 판단 (화면 조작 → 서버 코드 → trail.json) ---------- */
 function applyRev(T, fx, n) {
@@ -280,19 +308,21 @@ function edit(T, fx, id, patch) {
   if (!n || n.status === 'excluded' || !patch) return false;
   const title = patch.title != null ? cleanStr(patch.title, LIMITS.title) : n.title;
   const fields = patch.fields ? cleanFields(n.kind, patch.fields) : n.fields;
-  const stance = n.kind === 'evidence' && STANCES.includes(patch.stance) ? patch.stance : n.stance;
+  // 지지/반박은 지우는 값이 아니라서, 보낸 fields에 없으면 지금 값을 그대로 둔다
+  if (n.kind === 'evidence' && patch.fields && !fields.stance && stanceOf(n)) fields.stance = stanceOf(n);
+  const stance = stanceOf({ fields });
   if (n.status === 'draft') {
     n.title = title; n.fields = fields;
-    if (n.kind === 'evidence') n.stance = stance;
     return true;
   }
   const oldTitle = n.title, oldMain = n.fields.main || '';
   const changedT = title !== oldTitle;
-  const changedF = !sameFields(n.kind, fields, n.fields);
-  const changedS = n.kind === 'evidence' && stance !== n.stance;
+  const prevStance = stanceOf(n);
+  const changedS = n.kind === 'evidence' && stance !== prevStance;
+  const changedF = !sameFields(n.kind, fields, n.fields, true);   // stance는 아래에서 따로 센다 (판단 기록 문구가 다르다)
   if (!changedT && !changedF && !changedS) return true;
   n.title = title; n.fields = fields;
-  if (changedS) { n.stance = stance; logJ(T, '수정', n, `${stance === 'refutes' ? '반박' : '지지'}으로 변경`); bump(T); }
+  if (changedS) { logJ(T, '수정', n, `${stance === 'refutes' ? '반박' : '지지'}으로 변경`); bump(T); }
   if (changedT || changedF) {
     logJ(T, '수정', n, changedT ? `“${short(oldTitle, 14)}” → “${short(title, 14)}”` : '내용 수정');
     bump(T);
@@ -372,7 +402,7 @@ function rows(T) {
       no: out.length + 1, id: n.id, hid: hy ? hy.id : null,
       cat: direct ? (secDef ? `${secDef.n} ${secDef.label}` : '출발 관찰') : (top ? top.title : ''),
       claim: hy ? hy.title : (direct ? `지형 · ${q ? q.title : ''}` : (q ? q.title : '')),
-      ev: (n.stance === 'refutes' ? '[반박] ' : '') + (n.title || ''),
+      ev: (stanceOf(n) === 'refutes' ? '[반박] ' : '') + (n.title || ''),
       num: n.fields.num || '', src: n.fields.source || '', link: n.fields.link || '', limit: n.fields.limit || '',
       st: n.status, stl: n.status === 'accepted' ? '✅ 확보' : '⚠️ 재확인',
       sec: NUMERALS.includes(((n.fields.link || '').trim())[0] || '-') ? (n.fields.link || '').trim()[0] : '',
@@ -408,7 +438,7 @@ function draftBrief(T) {
 }
 
 module.exports = {
-  KIND, CHILD, CHILDREN, SLOTS, FIELD_KEYS, BRIEF_SECTIONS, NUMERALS, STANCES, LIMITS,
+  KIND, CHILD, CHILDREN, SLOTS, FIELD_KEYS, BRIEF_SECTIONS, NUMERALS, STANCES, LIMITS, stanceOf, normalizeNode, normalizeTrail,
   clone, now, uid, short, hhmm, mk,
   node, children, isClaim, propagates, isPend, order, alive, liveKids, pending, evidenceUnder, sub, numOf, branchTop,
   gapOf, counts, gapTargets,

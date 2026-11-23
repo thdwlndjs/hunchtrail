@@ -12,7 +12,7 @@ const core = require('./core');
 const { Store } = require('./store');
 const { buildXlsx } = require('./xlsx');
 const prompts = require('./prompts');
-const { OPS_SCHEMA, parseOps, applyOps } = require('./ops');
+const { OPS_SCHEMA, parseOps, applyOps, schemaExampleLine } = require('./ops');
 const { createMock } = require('./engines/mock');
 const { createCodex } = require('./engines/codex');
 const { createHermes } = require('./engines/hermes');
@@ -400,27 +400,45 @@ class App extends EventEmitter {
       if (o.sessionId !== s.sessionId) { s.sessionId = o.sessionId; this.store.touch('session'); }
       let xlsxPath = null;
       if (it.type === 'ppt') xlsxPath = this.writeOutXlsx();
-      it.payload = buildPayload({ T: this.T, it, js: it.js || [], prompts: P, xlsxPath });
+      const hasSchema = !!(ad.capabilities && ad.capabilities.schema);
+      const example = hasSchema ? null : schemaExampleLine();      // 스키마를 못 받는 엔진에는 OPS_SCHEMA에서 만든 응답 형식 예시를 붙인다
+      it.payload = buildPayload({ T: this.T, it, js: it.js || [], prompts: P, xlsxPath, schemaExample: example });
       this._emitChat();
       await this.store.flush();                       // 엔진이 읽을 trail.json을 최신으로
       it.steps.push(`전송 · ${eng.via} · 세션 ${s.n} · ${it.sum}`);
       this._emitChat();
       delivered = true;
-      const res = await ad.send(s.sessionId, {
-        text: it.payload, schema: ad.capabilities && ad.capabilities.schema ? OPS_SCHEMA : null,
+      const req = {
+        text: it.payload, schema: hasSchema ? OPS_SCHEMA : null,
         mode: it.type === 'ppt' ? 'write' : 'read',      // PPT 턴만 out/에 쓴다. 나머지는 읽기 전용
         meta: { type: it.type, targetId: it.target, request: it.text, lens: it.lens, variant: it.variant },
-      }, onEvent);
+      };
+      let res = await ad.send(s.sessionId, req, onEvent);
       if (!this.chat.intents.includes(it)) return;    // 그사이 프로젝트가 새로 시작됐다
+      let read = null;
+      if (res.status === 'completed' && !it.cancel) {
+        if (res.note) it.steps.push(res.note);
+        read = this._read(it, res, 1);
+        if (!read.ok) {
+          // 읽지 못했으면 이유와 오류 메시지를 담아 딱 한 번만 다시 요청한다
+          it.steps.push(`응답을 읽지 못했어요 · ${read.label}: ${String(read.error).slice(0, 200)} · 한 번만 다시 요청해요`);
+          this._emitChat();
+          const again = prompts.retryText(this.promptsDir, read.label, read.error) + (example ? '\n\n[응답 형식 예시] ' + example : '');
+          res = await ad.send(s.sessionId, Object.assign({}, req, { text: again }), onEvent);
+          if (!this.chat.intents.includes(it)) return;
+          if (res.status === 'completed' && !it.cancel) { if (res.note) it.steps.push(res.note); read = this._read(it, res, 2); }
+        }
+      }
       if (res.status === 'cancelled' || it.cancel) {
         this._mutate(() => { it.steps.push('사용자가 취소했어요'); it.status = 'done'; });
         this.T.judgments = (it.js || []).concat(this.T.judgments);
         this._emitTrail();
       } else if (res.status !== 'completed') {
         const err = new Error(res.error || '엔진이 턴을 끝내지 못했어요'); err.code = res.code; throw err;
+      } else if (!read.ok) {
+        this._failRead(it, read);
       } else {
-        if (res.note) it.steps.push(res.note);
-        this._finish(it, res, eng, started);
+        this._finish(it, read.ops, eng, started);
       }
     } catch (e) {
       if (this.chat.intents.includes(it)) {
@@ -463,27 +481,43 @@ class App extends EventEmitter {
     finally { this.store.quiet = false; }
   }
 
-  _finish(it, res, eng, started) {
-    const parsed = parseOps(res.finalText);
-    if (parsed.ok && parsed.repaired) it.steps.push('응답 JSON이 중간에 깨져 있어서, 읽을 수 있는 앞부분의 제안만 받았어요');
-    if (!parsed.ok) {
-      it.status = 'failed'; it.error = '제안을 읽지 못했어요. ' + parsed.error; it.raw = String(res.finalText || '').slice(0, 8000);
-      it.steps.push(it.error);
-      this._mutate(() => {});
-      return;
-    }
+  // 엔진의 최종 응답을 읽는다 (JSON 문법 → 스키마). 읽지 못한 응답의 원문은 .hunchtrail/raw/에 남긴다.
+  _read(it, res, attempt) {
+    const text = typeof res.finalText === 'string' ? res.finalText : (res.finalText == null ? '' : JSON.stringify(res.finalText));
+    const p = parseOps(text);
+    if (p.ok) return p;
+    const label = p.kind === 'schema' ? '스키마 위반' : 'JSON 문법 오류';
+    const name = this.store.writeRaw(it.id, attempt, text);
+    it.rawFiles = (it.rawFiles || []).concat({ attempt, name, len: text.length, kind: p.kind, error: String(p.error).slice(0, 500) });
+    return { ok: false, kind: p.kind, label, error: p.error, attempt };
+  }
+
+  // 두 번 모두 읽지 못했다. 아무것도 반영하지 않고 실패로 둔다 (원문 두 개는 raw/에 있다).
+  _failRead(it, read) {
+    it.status = 'failed'; it.failKind = read.kind;
+    it.error = `엔진 응답을 두 번 받았지만 읽지 못했어요 (${read.label}): ${String(read.error).slice(0, 300)}`;
+    it.steps.push(it.error);
+    this._mutate(() => {});
+  }
+
+  _finish(it, ops, eng, started) {
     let result = { applied: 0, skipped: 0 };
-    this._mutate(() => { result = applyOps(this.T, it, parsed.ops, { agent: eng.agent }); });
+    this._mutate(() => { result = applyOps(this.T, it, ops, { agent: eng.agent }); });
+    let files = [];
     if (it.type === 'ppt') {
-      const files = this.newOutFiles(started, '.pptx');
+      files = this.newOutFiles(started, '.pptx');
       it.out = { kind: 'ppt', files };
       if (files.length) this.emit('file', { files });
       else it.steps.push('엔진이 .pptx를 만들지 않았어요');
     }
-    const requested = (parsed.ops.create || []).length + (parsed.ops.revise || []).length;
-    if (requested && !result.applied && !(it.type === 'brief') && result.skipped) {
-      it.status = 'failed'; it.error = `제안 ${result.skipped}개를 모두 넣지 못했어요`;
-    } else it.status = (it.results.length || it.revs.length) ? 'review' : 'done';
+    const requested = (ops.create || []).length + (ops.revise || []).length;
+    const productive = !!(it.results.length || it.revs.length || (it.type === 'brief' && it.out && it.out.kind === 'brief') || files.length);
+    if (requested && !productive && result.skipped) {
+      it.status = 'failed'; it.failKind = 'rejected'; it.error = `제안 ${result.skipped}개를 모두 넣지 못했어요`;
+    } else if (!productive && !requested && !(typeof ops.reply === 'string' && ops.reply.trim())) {
+      // 제안도 설명(reply)도 없이 끝난 것은 "할 일이 없다고 판단한 것"이 아니라 아무 말이 없는 것이다. 설명이 있으면 정상으로 본다.
+      it.status = 'failed'; it.failKind = 'empty'; it.error = '엔진이 제안도 설명도 없이 끝났어요 (빈 응답). 반영한 것은 없어요';
+    } else it.status = productive ? 'review' : 'done';
     this._mutate(() => {});
     const k = it.results.length + it.revs.length;
     if (k || result.skipped) this.emit('toast', { text: `${eng.agent}: 제안 ${k}개 · 승인 대기` + (result.skipped ? ` · ${result.skipped}개는 넣지 못했어요` : '') });
@@ -540,6 +574,7 @@ class App extends EventEmitter {
       };
     }
     this.store.chat = { thread: [{ kind: 'welcome' }], intents: [] };
+    this.store.clearRaw();
     s.n++; s.sessionId = null; s.fresh = false;
     this.store.touch('trail', 'chat', 'session');
     // 직감을 넣어 시작하면 첫 엔진 턴을 출발 정리로 자동으로 돌린다 (예시 데이터와 엔진을 아직 안 골랐을 때는 건너뛴다)

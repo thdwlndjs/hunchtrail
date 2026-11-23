@@ -83,9 +83,9 @@ test('엔진이 만드는 새 노드는 항상 draft이고, 위치가 맞지 않
   const T = { nodes: require('../server/sample').sampleNodes(), brief: {}, judgments: [], mut: 0 };
   const it = { id: 'i-y', type: 'research', steps: [], results: [], revs: [], out: {} };
   const ops = { create: [
-    { ref: 0, kind: 'question', parent: 'h1', title: '새 검증', fields: { main: 'm', num: '버려질 키' }, stance: null },
-    { ref: 1, kind: 'evidence', parent: null, parentRef: 0, title: '새 근거', fields: { main: 'm', num: '1' }, stance: 'refutes', status: 'accepted' },
-    { ref: 2, kind: 'evidence', parent: 'h1', title: '종류가 안 맞음', fields: {}, stance: 'supports' },
+    { ref: 0, kind: 'question', parent: 'h1', title: '새 검증', fields: { main: 'm', num: '버려질 키' } },
+    { ref: 1, kind: 'evidence', parent: null, parentRef: 0, title: '새 근거', fields: { main: 'm', num: '1', stance: 'refutes' }, status: 'accepted' },
+    { ref: 2, kind: 'evidence', parent: 'h1', title: '종류가 안 맞음', fields: { stance: 'supports' } },
     { ref: 3, kind: 'evidence', parent: 'nope', title: '부모 없음', fields: {} },
   ] };
   const r = applyOps(T, it, ops, { agent: 'Test' });
@@ -93,7 +93,7 @@ test('엔진이 만드는 새 노드는 항상 draft이고, 위치가 맞지 않
   assert.equal(r.skipped, 2);
   const q = T.nodes.find(n => n.title === '새 검증'), e = T.nodes.find(n => n.title === '새 근거');
   assert.equal(q.status, 'draft'); assert.equal(e.status, 'draft');
-  assert.equal(e.parent, q.id); assert.equal(e.stance, 'refutes');
+  assert.equal(e.parent, q.id); assert.equal(e.fields.stance, 'refutes');
   assert.equal(q.fields.num, undefined);
 });
 

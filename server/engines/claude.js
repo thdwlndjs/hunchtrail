@@ -177,11 +177,12 @@ function createClaude(opts) {
       return { status: 'completed', finalText: so != null ? (typeof so === 'string' ? so : JSON.stringify(so)) : text, files: [] };
     }
     if ((r.subtype === 'error_max_structured_output_retries' || r.subtype === 'error_max_budget_usd') && lastStructured) {
-      // 모델이 낸 도구 입력이 JSON으로 읽히지 않으면 SDK는 원문을 __unparsedToolInput에 담아 둔다. 그 글을 서버가 앞부분이라도 건져 본다.
-      const raw0 = lastStructured.__unparsedToolInput;
-      const unparsed = raw0 == null ? null : (typeof raw0 === 'string' ? raw0 : JSON.stringify(raw0));   // 실제로는 문자열이 아닌 값이 올 수도 있었다 (세 번째 실제 실행)
-      log('salvage', { reason: r.subtype, unparsed: !!unparsed, rawType: raw0 == null ? 'none' : typeof raw0, chars: unparsed ? unparsed.length : 0, keys: unparsed ? '' : Object.keys(lastStructured).join(',') });
-      return { status: 'completed', finalText: unparsed != null ? unparsed : JSON.stringify(lastStructured), files: [], note: unparsed != null ? 'Claude의 응답 JSON이 깨져 있어서 서버가 읽을 수 있는 부분만 받으려고 했어요' : 'Claude의 스키마 검증은 못 넘겼지만 마지막 응답을 서버가 다시 검증해서 받았어요' };
+      // SDK가 스키마 재시도를 다 써도 마지막 응답의 원문은 서버로 넘긴다. 읽을 수 있는지, 스키마에 맞는지는 서버(ops.parseOps)가 판단하고,
+      // 문법이 깨진 JSON은 고쳐 읽지 않는다. 모델이 낸 도구 입력이 JSON으로 읽히지 않으면 SDK는 원문을 __unparsedToolInput({ raw, len })에 담아 둔다.
+      const u = lastStructured.__unparsedToolInput;
+      const rawText = u == null ? null : (typeof u === 'string' ? u : (u && typeof u.raw === 'string' ? u.raw : JSON.stringify(u)));
+      log('format-failed', { reason: r.subtype, unparsed: rawText != null, chars: rawText ? rawText.length : 0, sdkLen: u && typeof u === 'object' ? u.len : undefined });
+      return { status: 'completed', finalText: rawText != null ? rawText : JSON.stringify(lastStructured), files: [], note: 'Claude가 출력 형식(JSON 스키마)을 맞추지 못한 채 끝났어요. 서버가 응답을 다시 확인해요' };
     }
     let error = text || '턴이 실패했어요', code = r.subtype || null;
     if (r.subtype === 'error_max_turns') error = 'Claude가 턴 횟수 한도에 걸렸어요';

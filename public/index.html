@@ -467,10 +467,10 @@ async function post(path,body){try{const j=await api('POST',path,body||{});takeS
 function mergeNodes(inc){const old=new Map(nodes.map(n=>[n.id,n]));
   const out=inc.map(s=>{const o=old.get(s.id);
     if(!o){if(havePaint)s.appear=true;return s}
-    const hold=dirty.has(s.id)?{title:o.title,fields:o.fields,stance:o.stance}:null;
+    const hold=dirty.has(s.id)?{title:o.title,fields:o.fields}:null;
     for(const k of Object.keys(o))if(!(k in s)&&k!=='appear')delete o[k];
     Object.assign(o,s);
-    if(hold){o.title=hold.title;o.fields=hold.fields;if(hold.stance!==undefined)o.stance=hold.stance}
+    if(hold){o.title=hold.title;o.fields=hold.fields}
     return o});
   nodes.length=0;nodes.push(...out)}
 function applyTrail(t){
@@ -513,10 +513,10 @@ function removeNode(id){const n=node(id);if(!n||n.id==='s')return;const ids=sub(
   act('remove',id).then(j=>{if(j){selected=j.parent||null;renderAll()}})}
 /* 직접 고침: 입력하는 동안은 화면의 값을 지키고(dirty), 확정하면 서버가 비교해서 판단 기록·전파를 한다 */
 function markDirty(n){dirty.set(n.id,++dseq)}
-function sendEdit(n){const v=dirty.get(n.id);const p=act('edit',n.id,{patch:{title:n.title,fields:n.fields,stance:n.stance}});return p.then(()=>{if(dirty.get(n.id)===v)dirty.delete(n.id)})}
+function sendEdit(n){const v=dirty.get(n.id);const p=act('edit',n.id,{patch:{title:n.title,fields:n.fields}});return p.then(()=>{if(dirty.get(n.id)===v)dirty.delete(n.id)})}
 function commitEdit(n){if(n&&node(n.id))sendEdit(n)}
 let saveT;function saveSoon(n){clearTimeout(saveT);if(!n||n.status!=='draft')return;saveT=setTimeout(()=>{if(node(n.id)&&n.status==='draft')sendEdit(n)},300)}
-function setStance(n,v){if(n.stance===v)return;n.stance=v;markDirty(n);sendEdit(n)}
+function setStance(n,v){if(n.fields.stance===v)return;n.fields.stance=v;markDirty(n);sendEdit(n)}
 /* ---------- 엔진 선택 · 진단 ---------- */
 const ENG_ORDER=['codex','hermes','claude','mock'];
 const HEALTH_CLS={ok:'ok','not-installed':'bad','not-logged-in':'bad',limit:'bad',error:'bad',checking:'wait',unknown:'wait'};
@@ -556,7 +556,7 @@ function liveKids(id){return children(id).filter(c=>c.status!=='draft'&&c.status
 function pending(){return order().filter(n=>isPend(n)&&alive(n))}
 function evidenceUnder(id){const out=[];(function w(x){for(const c of liveKids(x)){if(c.kind==='evidence')out.push(c);w(c.id)}})(id);return out}
 function gapOf(n){if(!n||n.kind==='seed'||n.status==='draft'||!alive(n))return null;const kids=liveKids(n.id);
-  if(n.kind==='hypothesis'){if(!(n.fields.falsify||'').trim())return{text:'반증 조건 비어 있음',type:'ask',ask:'반증 조건을 채워줘'};if(!(n.fields.link||'').trim())return{text:'연결 비어 있음',type:'ask',ask:'상위 관점과 이어지는 이유를 채워줘'};if(!kids.length)return{text:'검증 항목 없음',type:'research'};const ev=evidenceUnder(n.id);if(ev.length&&!ev.some(e=>e.stance==='refutes'))return{text:'반박 미탐색',type:'research'}}
+  if(n.kind==='hypothesis'){if(!(n.fields.falsify||'').trim())return{text:'반증 조건 비어 있음',type:'ask',ask:'반증 조건을 채워줘'};if(!(n.fields.link||'').trim())return{text:'연결 비어 있음',type:'ask',ask:'상위 관점과 이어지는 이유를 채워줘'};if(!kids.length)return{text:'검증 항목 없음',type:'research'};const ev=evidenceUnder(n.id);if(ev.length&&!ev.some(e=>e.fields.stance==='refutes'))return{text:'반박 미탐색',type:'research'}}
   if(n.kind==='question'&&!kids.length)return{text:'근거 없음',type:'research'};
   if(n.kind==='evidence'){if(!(n.fields.source||'').trim())return{text:'출처 없음',type:'research'};if(!(n.fields.link||'').trim())return{text:'연결 비어 있음',type:'research'}}
   return null}
@@ -684,7 +684,7 @@ function renderPanel(){const P=$('panel');const n=node(selected);
     const ta=el('textarea');ta.value=n.fields[k]||'';ta.placeholder=label+'을(를) 입력하세요';ta.rows=1;ta.setAttribute('aria-label',label);ta.readOnly=n.status==='excluded';
     const grow=()=>{ta.style.height='auto';ta.style.height=ta.scrollHeight+'px'};ta.addEventListener('input',()=>{n.fields[k]=ta.value;markDirty(n);grow();saveSoon(n);drawCanvas()});ta.addEventListener('change',()=>commitEdit(n));setTimeout(grow,0);s.append(ta);b.append(s)}
   if(n.kind==='evidence'){const s=el('div','slot');const sh=el('div','slh');sh.append(el('span',null,'지지 / 반박'));s.append(sh);const st=el('div','stance');
-    [['supports','지지'],['refutes','반박']].forEach(([v,l])=>st.append(bt(l,n.stance===v?'on':'',()=>{P.dataset.key='';setStance(n,v)})));s.append(st);b.append(s)}
+    [['supports','지지'],['refutes','반박']].forEach(([v,l])=>st.append(bt(l,n.fields.stance===v?'on':'',()=>{P.dataset.key='';setStance(n,v)})));s.append(st);b.append(s)}
   if(CHILD[n.kind]){const ks=el('div','kids');const kh=el('div','slh');kh.append(el('span',null,`하위 ${KIND[CHILD[n.kind]]} ${children(n.id).length}`));
     if(n.status!=='draft'&&alive(n))kh.append(bt('+ 직접 추가','fill',()=>addDirect(n.id)));ks.append(kh);
     children(n.id).forEach(k=>{const r=el('div','krow'+(isPend(k)?' pending':''));r.append(el('span','tnum',numOf(k)),el('span','ttl',(k.title||'제목 없음')+(k.status==='recheck'?' · 재확인':k.status==='excluded'?' · 제외':'')));r.addEventListener('click',()=>select(k.id));ks.append(r)});b.append(ks)}
@@ -707,7 +707,7 @@ function parseSlash(v){v=(v||'').trim();const m=v.match(/^(\/\S+)\s*([\s\S]*)$/)
 /* 엔진이 확정 노드를 직접 고쳐도 클라이언트는 받아들이지 않고 rev(제안)로 돌린다 */
 /* ---------- Brief · 근거표 ---------- */
 function rows(){const out=[];order().forEach(n=>{if(n.kind!=='evidence'||!alive(n)||!(n.status==='accepted'||n.status==='recheck'))return;const q=node(n.parent);let h=q;while(h&&h.kind!=='hypothesis'&&h.parent)h=node(h.parent);const direct=n.parent==='s';const top=direct?null:branchTop(n);const hy=h&&h.kind==='hypothesis'?h:null;const lk=(n.fields.link||'').trim();const sd=briefSections.find(x=>x.n===lk[0]);
-  out.push({no:out.length+1,id:n.id,hid:hy?hy.id:null,cat:direct?(sd?sd.n+' '+sd.label:'출발 관찰'):(top?top.title:''),claim:hy?hy.title:(direct?'지형 · '+(q?q.title:''):(q?q.title:'')),ev:(n.stance==='refutes'?'[반박] ':'')+(n.title||''),num:n.fields.num||'',src:n.fields.source||'',link:n.fields.link||'',limit:n.fields.limit||'',st:n.status,stl:n.status==='accepted'?'✅ 확보':'⚠️ 재확인'})});return out}
+  out.push({no:out.length+1,id:n.id,hid:hy?hy.id:null,cat:direct?(sd?sd.n+' '+sd.label:'출발 관찰'):(top?top.title:''),claim:hy?hy.title:(direct?'지형 · '+(q?q.title:''):(q?q.title:'')),ev:(n.fields.stance==='refutes'?'[반박] ':'')+(n.title||''),num:n.fields.num||'',src:n.fields.source||'',link:n.fields.link||'',limit:n.fields.limit||'',st:n.status,stl:n.status==='accepted'?'✅ 확보':'⚠️ 재확인'})});return out}
 function briefText(){const sec=briefSections.map((x,i)=>`[${x.n} ${x.label}]\n${(brief.s&&brief.s[i])||'—'}`).join('\n\n');return `${brief.title}\n\n${sec}\n\n[엘리베이터 피치]\n${brief.pitch||'—'}`}
 function copyBrief(){const t=briefText();try{navigator.clipboard.writeText(t).then(()=>toast('Brief를 복사했어요'),()=>toast('복사하지 못했어요'))}catch(_){toast('복사하지 못했어요')}}
 /* 엑셀은 클라이언트가 바로 만든다 (의존성 없는 최소 xlsx) */
@@ -729,7 +729,7 @@ function renderThread(){const box=$('thread');const near=box.scrollHeight-box.sc
     if(m.kind==='agent'){const it=intents.find(i=>i.id===m.id);if(it)box.append(agentMsg(it))}}
   if(forceScroll||near)box.scrollTop=box.scrollHeight;else box.scrollTop=top;forceScroll=false}
 /* 거부된 제안 본문을 읽기 좋게: 노드는 종류·제목·칸, 나머지는 JSON */
-function rejOpText(op){const arr=Array.isArray(op)?op:[op];return arr.map(o=>{if(o&&typeof o==='object'&&o.title!==undefined&&o.kind){const f=Object.entries(o.fields||{}).filter(([,v])=>v).map(([k,v])=>`  ${k}: ${v}`).join('\n');return `[${o.kind}${o.stance?' · '+o.stance:''}] ${o.title}${o.parent?'  (붙일 곳: '+o.parent+')':''}${f?'\n'+f:''}`}return JSON.stringify(o,null,2)}).join('\n\n')}
+function rejOpText(op){const arr=Array.isArray(op)?op:[op];return arr.map(o=>{if(o&&typeof o==='object'&&o.title!==undefined&&o.kind){const f=Object.entries(o.fields||{}).filter(([,v])=>v).map(([k,v])=>`  ${k}: ${v}`).join('\n');return `[${o.kind}] ${o.title}${o.parent?'  (붙일 곳: '+o.parent+')':''}${f?'\n'+f:''}`}return JSON.stringify(o,null,2)}).join('\n\n')}
 function agentMsg(it){const a=el('div','a');const c=connInfo();
   if(it.status==='queued'){const th=el('div','think');th.append(el('span','ring'),document.createTextNode('대기 중'));a.append(th);const q=el('div','qline');q.append(document.createTextNode(`${c.via}로 전달 대기… 앞선 턴이 끝나면 시작해요.`));
     q.append(bt('취소','sbtn',()=>cancelIntent(it.id)));a.append(q);return a}
@@ -742,7 +742,7 @@ function agentMsg(it){const a=el('div','a');const c=connInfo();
   if(it.reply&&it.status!=='failed'){const rp=el('p','rp',it.reply);rp.style.color='var(--mut,#6b6b6b)';a.append(rp)}
   if(it.rejected&&it.rejected.length){const tot=it.rejected.reduce((x,r)=>x+(r.n||1),0);const rb=el('div','rejbox');rb.append(el('b',null,`제안 ${tot}개는 넣지 못했어요`),document.createTextNode(' · 나머지는 반영했어요'));const ul=el('ul');it.rejected.forEach(r=>{const li=el('li');li.append(document.createTextNode(`${r.what}: ${r.why}`));if(r.op!=null){const dd=el('details','payload');dd.append(el('summary',null,'넣지 못한 제안 본문 보기'),el('pre',null,rejOpText(r.op)));li.append(dd)}ul.append(li)});rb.append(ul);a.append(rb)}
   const t=node(it.target);const o=it.out||{};const p=el('p');const ln=id=>{const n=node(id);return bt(n?n.title||'제목 없음':'(거절됨)','lk'+(n?'':' gone'),()=>{if(n)select(n.id)})};
-  if(it.status==='failed'){p.textContent=it.error||'작업을 마치지 못했어요.';a.append(p);if(it.raw){const dd=el('details','payload');dd.append(el('summary',null,'엔진 응답 원문 보기'),el('pre',null,it.raw));a.append(dd)}if(it.type==='start'){const q=el('div','qline');q.append(bt('출발 정리 다시 시도','sbtn dark',()=>createIntent('start','s',it.text||'',it.variant?{variant:it.variant}:{})));a.append(q)}return a}
+  if(it.status==='failed'){p.textContent=it.error||'작업을 마치지 못했어요.';a.append(p);for(const rf of (it.rawFiles||[])){const dd=el('details','payload');const pre=el('pre',null,'불러오는 중…');dd.append(el('summary',null,`원문 보기 · ${rf.attempt===1?'최초 응답':'다시 요청한 응답'} (${rf.kind==='schema'?'스키마 위반':'JSON 문법 오류'} · ${rf.len}자)`),pre);let loaded=false;dd.addEventListener('toggle',()=>{if(!dd.open||loaded)return;loaded=true;fetch('api/raw/'+encodeURIComponent(rf.name)).then(r=>r.ok?r.text():Promise.reject(new Error('원문 파일이 없어요'))).then(t=>{pre.textContent=t}).catch(e=>{pre.textContent=e.message;loaded=false})});a.append(dd)}if(it.type==='start'){const q=el('div','qline');q.append(bt('출발 정리 다시 시도','sbtn dark',()=>createIntent('start','s',it.text||'',it.variant?{variant:it.variant}:{})));a.append(q)}return a}
   if(it.type==='brief'&&!(o.kind==='brief')){p.textContent='Brief를 갱신하지 못했어요. 이전 Brief가 그대로예요. 위에 넣지 못한 이유가 있어요.';a.append(p);return a}
   if(it.type==='brief'){p.textContent=`Brief와 근거표를 갱신했어요. 빈 곳 ${o.g||0}개와 재확인 ${o.r||0}개는 ⑥ 시장성 판단의 미확인 사항에 넣었어요.`;a.append(p);
     const q=el('div','qline');q.append(bt('Brief 열기','sbtn',()=>switchView('brief')),bt('근거표 열기','sbtn',()=>switchView('table')),bt('엑셀로 받기','sbtn',exportXlsx),bt('PPT로 받기','sbtn',exportPpt));a.append(q);return a}

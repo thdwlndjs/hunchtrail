@@ -15,8 +15,8 @@ function sampleNodes() {
     mk('h3', 'hypothesis', 'p3', '상시 점검 서비스에 지불 의사가 있다', { main: '연결 가능한 장비에 대해 상시 점검 구독 수요가 있다' }, S),
     mk('q1', 'question', 'h1', '기존 선원 복지 서비스 경쟁 분석', { main: '공급사 · 가격 · 고객 사례 조사' }, S),
     mk('q2', 'question', 'h2', '유지관리 계약·비용 구조', { main: '인건비 · 출동비 · 계약 구조 확인', source: '선박관리사 계약서 샘플' }, S),
-    mk('e1', 'evidence', 'q2', '예시: 선박관리사 정비 계약 구조', { main: '출동비가 정비 비용의 상당 부분을 차지한다는 예시 데이터', num: '정비비 중 출동비 비중 (예시 수치)', source: '예시 데이터(실제 조사 아님)', link: '출동비 비중이 크면 원격 정비의 절감 여지가 커진다', limit: '예시 데이터라 실제 비중은 미확인' }, Object.assign({ stance: 'supports' }, S)),
-    mk('e2', 'evidence', 'q2', '예시: 원격 진단 도입 사례', { main: '원격 진단 도입 후 현장 출동이 줄었다는 사례', source: '예시 데이터(실제 조사 아님)' }, Object.assign({ stance: 'supports' }, S)),
+    mk('e1', 'evidence', 'q2', '예시: 선박관리사 정비 계약 구조', { main: '출동비가 정비 비용의 상당 부분을 차지한다는 예시 데이터', num: '정비비 중 출동비 비중 (예시 수치)', source: '예시 데이터(실제 조사 아님)', link: '출동비 비중이 크면 원격 정비의 절감 여지가 커진다', limit: '예시 데이터라 실제 비중은 미확인', stance: 'supports' }, S),
+    mk('e2', 'evidence', 'q2', '예시: 원격 진단 도입 사례', { main: '원격 진단 도입 후 현장 출동이 줄었다는 사례', source: '예시 데이터(실제 조사 아님)', stance: 'supports' }, S),
   ];
 }
 

@@ -30,7 +30,6 @@ const compact = f => {
 
 function nodeLine(n) {
   const o = { kind: n.kind, status: n.status, parent: n.parent };
-  if (n.stance) o.stance = n.stance;
   o.title = clip(n.title, 300);
   o.fields = compact(n.fields);
   if (n.rev) o.rev = { title: clip(n.rev.title, 300), fields: compact(n.rev.fields), verdict: n.rev.verdict || null, note: clip(n.rev.note, 300) };
@@ -89,7 +88,7 @@ function briefTarget(T) {
   return lines.join('\n');
 }
 
-function buildPayload({ T, it, js, prompts: P, xlsxPath }) {
+function buildPayload({ T, it, js, prompts: P, xlsxPath, schemaExample }) {
   const t = core.node(T, it.target);
   const parts = [P.always];
   if (P[it.type]) parts.push(P[it.type]);
@@ -100,6 +99,7 @@ function buildPayload({ T, it, js, prompts: P, xlsxPath }) {
   if (['research', 'free', 'start', 'terrain', 'lens'].includes(it.type) && t) parts.push(targetContext(T, t));
   if (it.type === 'brief') parts.push(briefTarget(T));
   if (it.type === 'ppt') parts.push(`[대상] 근거표·Brief 엑셀: ${xlsxPath}`);
+  if (schemaExample) parts.push('[응답 형식 예시] 응답은 아래 모양의 JSON 하나다. "|"는 고를 수 있는 값, null은 비워 두는 값이다.\n' + schemaExample);   // 스키마를 받지 못하는 엔진용. OPS_SCHEMA에서 서버가 만든다
   if (it.type !== 'ppt') parts.push(`[요청] ${it.text || TYPES[it.type].label}`);   // PPT는 ppt.md의 한 줄이 요청이다
   return parts.join('\n\n');
 }
@@ -116,7 +116,6 @@ function parseNodes(text) {
       if (!o || typeof o !== 'object' || !o.kind) continue;
       seen.add(m[1]);
       const n = { id: m[1], kind: o.kind, parent: o.parent == null ? null : o.parent, title: o.title || '', fields: o.fields || {}, status: o.status, origin: 'payload', prov: {} };
-      if (o.stance) n.stance = o.stance;
       if (o.rev) n.rev = o.rev;
       nodes.push(n);
     } catch (_) { /* 노드 줄이 아니다 */ }

@@ -106,6 +106,11 @@ async function start(opts) {
         const bytes = Buffer.from(app.xlsxBytes());
         return send(res, 200, bytes, { 'Content-Type': MIME['.xlsx'], 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(app.xlsxName())}` });
       }
+      if (method === 'GET' && (m = p.match(/^\/api\/raw\/([^/]+)$/))) {
+        let rn; try { rn = decodeURIComponent(m[1]); } catch (_) { return send(res, 400, '잘못된 이름이에요'); }
+        const text = app.store.readRaw(rn);
+        return text == null ? send(res, 404, '원문이 없어요') : send(res, 200, text);
+      }
       if (method === 'GET' && (m = p.match(/^\/api\/files\/(.+)$/))) {
         let name; try { name = decodeURIComponent(m[1]); } catch (_) { return send(res, 400, '잘못된 파일 이름이에요'); }
         const file = app.outFile(name);

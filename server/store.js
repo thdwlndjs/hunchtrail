@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { emptyBrief } = require('./sample');
-const { normalizeBrief } = require('./core');
+const { normalizeBrief, normalizeTrail } = require('./core');
 
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -25,6 +25,7 @@ class Store {
     this.root = path.resolve(projectDir);
     this.dir = path.join(this.root, '.hunchtrail');
     this.outDir = path.join(this.dir, 'out');
+    this.rawDir = path.join(this.dir, 'raw');          // 읽지 못한 엔진 응답의 원문 (요청 id-시도 번호.raw)
     this.file = { trail: path.join(this.dir, 'trail.json'), chat: path.join(this.dir, 'chat.json'), session: path.join(this.dir, 'session.json') };
     this.onExternalChange = opts.onExternalChange || (() => {});
     this.defaultEngine = opts.defaultEngine === undefined ? 'mock' : opts.defaultEngine;
@@ -51,7 +52,7 @@ class Store {
       if (!Array.isArray(trail.nodes) || (trail.nodes.length && !trail.nodes.some(n => n && n.id === 's'))) {
         throw new StoreError(`${this.file.trail} 형식이 맞지 않아요. 출발 노드('s')가 없어요. 파일을 고치거나 옮긴 뒤 다시 실행하세요.`);
       }
-      this.T = { nodes: trail.nodes, brief: normalizeBrief(trail.brief || emptyBrief()), judgments: Array.isArray(trail.judgments) ? trail.judgments : [], mut: Number(trail.mut) || 0 };
+      this.T = { nodes: normalizeTrail(trail.nodes), brief: normalizeBrief(trail.brief || emptyBrief()), judgments: Array.isArray(trail.judgments) ? trail.judgments : [], mut: Number(trail.mut) || 0 };
       this.rev = Number(trail.rev) || 0;
     } else {
       this.T = { nodes: [], brief: emptyBrief(), judgments: [], mut: 0 };
@@ -191,6 +192,21 @@ class Store {
     this._lastExternal = h;
     this.onExternalChange();
   }
+
+  /* ---------- 엔진 응답 원문 (.hunchtrail/raw/) ---------- */
+  static rawName(name) { return typeof name === 'string' && /^[A-Za-z0-9_-]{1,64}-[12]\.raw$/.test(name) ? name : null; }
+  writeRaw(id, attempt, text) {
+    const name = Store.rawName(`${id}-${attempt}.raw`);
+    if (!name) return null;
+    fs.mkdirSync(this.rawDir, { recursive: true });
+    fs.writeFileSync(path.join(this.rawDir, name), String(text == null ? '' : text), 'utf8');
+    return name;
+  }
+  readRaw(name) {
+    if (!Store.rawName(name)) return null;
+    try { return fs.readFileSync(path.join(this.rawDir, name), 'utf8'); } catch (_) { return null; }
+  }
+  clearRaw() { try { fs.rmSync(this.rawDir, { recursive: true, force: true }); } catch (_) { /* 없다 */ } }
 
   close() { clearTimeout(this._extT); if (this._watcher) this._watcher.close(); this._watcher = null; }
 }

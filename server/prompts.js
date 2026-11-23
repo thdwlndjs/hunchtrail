@@ -7,7 +7,7 @@ const path = require('path');
 
 const FILES = {
   always: 'always.md', research: 'research.md', brief: 'brief.md', ppt: 'ppt.md',
-  start: 'start.md', terrain: 'terrain.md',
+  start: 'start.md', terrain: 'terrain.md', retry: 'retry.md',
   'lens-reality': 'lens-reality.md', 'lens-jobs': 'lens-jobs.md', 'lens-musk': 'lens-musk.md',
 };
 // /다시보기의 렌즈 칩 → 파일. 칩을 고르지 않으면 현실점검.
@@ -52,6 +52,11 @@ function loadFor(type, dir, opts) {
   return out;
 }
 
+// 형식 오류로 한 번 다시 요청할 때 보내는 글. {종류}와 {오류}를 채운다.
+function retryText(dir, kind, error) {
+  return readOne(resolveDir(dir), 'retry').split('{종류}').join(kind).split('{오류}').join(error);
+}
+
 // 시작할 때 한 번 확인해서 없는 파일을 알려준다. 없어도 서버는 뜬다. 해당 요청이 실패할 뿐이다.
 function missing(dir) {
   dir = resolveDir(dir);
@@ -60,4 +65,4 @@ function missing(dir) {
   }).map(k => path.join(dir, FILES[k]));
 }
 
-module.exports = { loadFor, missing, resolveDir, researchTail, PromptError, FILES, LENSES, DEFAULT_LENS };
+module.exports = { loadFor, retryText, missing, resolveDir, researchTail, PromptError, FILES, LENSES, DEFAULT_LENS };

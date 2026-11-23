@@ -13,7 +13,7 @@ const MAX_CREATE = 60, MAX_REVISE = 60;
 const nullableStr = { type: ['string', 'null'] };
 const fieldsSchema = {
   type: 'object', additionalProperties: false, required: FIELD_KEYS,
-  properties: Object.fromEntries(FIELD_KEYS.map(k => [k, nullableStr])),
+  properties: Object.fromEntries(FIELD_KEYS.map(k => [k, k === 'stance' ? { type: ['string', 'null'], enum: [...STANCES, null] } : nullableStr])),
 };
 const OPS_SCHEMA = {
   type: 'object', additionalProperties: false,
@@ -23,13 +23,12 @@ const OPS_SCHEMA = {
     create: {
       type: 'array', items: {
         type: 'object', additionalProperties: false,
-        required: ['ref', 'kind', 'parent', 'parentRef', 'title', 'fields', 'stance'],
+        required: ['ref', 'kind', 'parent', 'parentRef', 'title', 'fields'],
         properties: {
           ref: { type: 'integer' },
           kind: { type: 'string', enum: ['perspective', 'hypothesis', 'question', 'evidence'] },
           parent: nullableStr, parentRef: { type: ['integer', 'null'] },
           title: { type: 'string' }, fields: fieldsSchema,
-          stance: { type: ['string', 'null'], enum: ['supports', 'refutes', null] },
         },
       },
     },
@@ -56,51 +55,75 @@ const OPS_SCHEMA = {
   },
 };
 
-// 중간에 잘렸거나 한 군데가 깨진 JSON에서 앞부분의 온전한 항목만 건진다.
-// 닫는 괄호(} ])마다 "여기까지 자르고 열린 괄호를 닫으면 되는가"를 뒤에서부터 시험한다. 문자열 안의 괄호는 센다 않는다.
-function recoverJson(text) {
-  const open = []; const cuts = [];
-  let inStr = false, esc = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
-    if (ch === '"') inStr = true;
-    else if (ch === '{' || ch === '[') open.push(ch);
-    else if (ch === '}' || ch === ']') { open.pop(); cuts.push({ i, open: open.slice() }); }
-  }
-  for (let k = cuts.length - 1, tries = 0; k >= 0 && tries < 400; k--, tries++) {
-    const c = cuts[k];
-    const tail = c.open.slice().reverse().map(b => (b === '{' ? '}' : ']')).join('');
-    try {
-      const v = JSON.parse(text.slice(0, c.i + 1) + tail);
-      if (v && typeof v === 'object' && !Array.isArray(v) && (Array.isArray(v.create) || Array.isArray(v.revise) || typeof v.reply === 'string')) return v;
-    } catch (_) { /* 다음 후보 */ }
-  }
-  return null;
+/*
+ * 엔진의 최종 응답을 읽는다. 두 단계가 따로 실패한다.
+ *   1 JSON 문법: 글이 JSON으로 읽히는가.   실패하면 { ok:false, kind:'json' }
+ *   2 스키마:    읽힌 JSON이 OPS_SCHEMA 모양인가. 실패하면 { ok:false, kind:'schema' }
+ * 문법이 깨진 JSON은 고쳐 읽지 않는다 (괄호를 맞추거나 앞부분만 건지는 일을 하지 않는다). 읽히지 않으면 읽히지 않은 것이다.
+ * 정규화나 반영은 두 단계를 모두 통과한 뒤에만 한다.
+ * 코드 블록(```json … ```)이 있으면 그 안의 글을 그대로 읽는다. 블록 밖의 설명은 읽지 않을 뿐이고, 블록이 없으면 글 전체가 JSON이어야 한다.
+ * 첫 `{`부터 마지막 `}`까지를 잘라 읽는 식의 추측은 하지 않는다.
+ */
+function parseJson(text) {
+  if (text && typeof text === 'object') return { ok: true, value: text };
+  const raw = String(text == null ? '' : text).trim();
+  if (!raw) return { ok: false, kind: 'json', error: '엔진이 빈 응답을 보냈어요' };
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);   // 앞뒤에 설명 글이 있어도 코드 블록 안의 글만 읽는다. 블록 안은 한 글자도 고치지 않는다
+  const body = fence ? fence[1].trim() : raw;
+  try {
+    const v = JSON.parse(body);
+    if (v && typeof v === 'object' && !Array.isArray(v)) return { ok: true, value: v };
+    return { ok: false, kind: 'json', error: 'JSON 객체({ … })가 아니에요' };
+  } catch (e) { return { ok: false, kind: 'json', error: e.message }; }
 }
 
-// 최종 텍스트에서 JSON 객체를 꺼낸다. 스키마를 지원하지 않는 엔진은 코드 블록으로 감싸 보내기도 한다.
-function parseOps(text) {
-  if (text && typeof text === 'object') return { ok: true, ops: text };
-  const raw = String(text == null ? '' : text).trim();
-  if (!raw) return { ok: false, error: '엔진이 빈 응답을 보냈어요' };
-  const tries = [raw];
-  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fence) tries.push(fence[1].trim());
-  const a = raw.indexOf('{'), b = raw.lastIndexOf('}');
-  if (a >= 0 && b > a) tries.push(raw.slice(a, b + 1));
-  for (const t of tries) {
-    try {
-      const v = JSON.parse(t);
-      if (v && typeof v === 'object' && !Array.isArray(v)) return { ok: true, ops: v };
-    } catch (_) { /* 다음 후보 */ }
+// OPS_SCHEMA를 지키는지 본다 (type · enum · properties · additionalProperties:false · items · anyOf).
+// required는 따지지 않는다: 스키마를 못 받는 엔진이 빼먹은 키는 비어 있는 것으로 읽는 것이 지금까지의 약속이다.
+function validateSchema(schema, value, at, errs) {
+  errs = errs || []; at = at || '';
+  if (errs.length >= 8) return errs;
+  const where = at || '(최상위)';
+  if (schema.anyOf) {
+    const trials = schema.anyOf.map(sc => validateSchema(sc, value, at, []));
+    if (!trials.some(t => !t.length)) errs.push(`${where}: 허용된 모양이 아니에요`);
+    return errs;
   }
-  // 통째로는 못 읽어도, 앞부분의 온전한 제안은 건진다 (긴 조사 결과가 중간에 잘리거나 깨진 경우)
-  const a2 = raw.indexOf('{');
-  const rec = a2 >= 0 ? recoverJson(raw.slice(a2)) : null;
-  if (rec) return { ok: true, ops: rec, repaired: true };
-  return { ok: false, error: '응답에서 제안(JSON)을 읽지 못했어요' };
+  const types = [].concat(schema.type || []);
+  const typeOf = v => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v);
+  const t = typeOf(value);
+  if (types.length && !types.includes(t) && !(t === 'integer' && types.includes('number'))) { errs.push(`${where}: ${types.join('|')} 이어야 하는데 ${t}예요`); return errs; }
+  if (schema.enum && !schema.enum.includes(value)) { errs.push(`${where}: ${schema.enum.map(v => v === null ? 'null' : v).join('|')} 중 하나여야 해요 (받은 값: ${JSON.stringify(value)})`); return errs; }
+  if (t === 'object' && schema.properties) {
+    for (const k of Object.keys(value)) {
+      if (!(k in schema.properties)) { if (schema.additionalProperties === false) errs.push(`${at ? at + '.' : ''}${k}: 스키마에 없는 키예요`); continue; }
+      validateSchema(schema.properties[k], value[k], (at ? at + '.' : '') + k, errs);
+    }
+  }
+  if (t === 'array' && schema.items) value.forEach((v, i) => validateSchema(schema.items, v, `${at}[${i}]`, errs));
+  return errs;
 }
+
+function parseOps(text) {
+  const j = parseJson(text);
+  if (!j.ok) return j;
+  const errs = validateSchema(OPS_SCHEMA, j.value);
+  if (errs.length) return { ok: false, kind: 'schema', error: errs.join(' / ') };
+  return { ok: true, ops: j.value };
+}
+
+// 스키마를 받지 못하는 엔진(Hermes)에 붙이는 응답 형식 예시 한 줄. OPS_SCHEMA에서 만든다. 사람이 관리하는 별도 예시는 없다.
+function exampleOf(sc) {
+  if (sc.anyOf) return exampleOf(sc.anyOf.find(x => x.type !== 'null') || sc.anyOf[0]);
+  const types = [].concat(sc.type || []);
+  const nullable = types.includes('null');
+  if (sc.enum) return sc.enum.map(v => (v === null ? 'null' : v)).join('|');
+  if (types.includes('object') && sc.properties) return Object.fromEntries(Object.entries(sc.properties).map(([k, v]) => [k, exampleOf(v)]));
+  if (types.includes('array')) return [exampleOf(sc.items)];
+  if (types.includes('integer')) return nullable ? '정수|null' : 1;
+  if (types.includes('string')) return nullable ? '문자열|null' : '문자열';
+  return null;
+}
+const schemaExampleLine = () => JSON.stringify(exampleOf(OPS_SCHEMA));
 
 const arr = v => (Array.isArray(v) ? v : []);
 
@@ -141,7 +164,7 @@ function applyOps(T, it, ops, meta) {
   for (const c of creates.slice(0, MAX_CREATE)) {
     if (!c || typeof c !== 'object') { reject('(읽지 못한 제안)', '새 노드 형식이 아니에요', 1, c); continue; }
     const what = label(c.title);
-    const fail = why => { if (c.ref != null) failedRefs.add(c.ref); reject(what, why, 1, { kind: c.kind, title: c.title, parent: c.parent, parentRef: c.parentRef, fields: c.fields, stance: c.stance }); };
+    const fail = why => { if (c.ref != null) failedRefs.add(c.ref); reject(what, why, 1, { kind: c.kind, title: c.title, parent: c.parent, parentRef: c.parentRef, fields: c.fields }); };
     const title = core.cleanStr(c.title, core.LIMITS.title);
     if (!title || !title.trim()) { fail('제목이 없어요'); continue; }
     let p = null;
@@ -163,8 +186,9 @@ function applyOps(T, it, ops, meta) {
     if (it.type === 'terrain' && !(c.kind === 'evidence' && p.id === 's')) { fail('지형 결과는 출발 관찰 바로 아래 근거만 받아요'); continue; }
     const id = core.uid(c.kind[0]);
     const extra = { origin: 'agent', status: 'draft', prov: { by: 'agent', agent: meta.agent, intent: it.id, at: core.now() } };
-    if (c.kind === 'evidence') extra.stance = STANCES.includes(c.stance) ? c.stance : 'supports';
-    T.nodes.push(core.mk(id, c.kind, p.id, title, core.cleanFields(c.kind, c.fields), extra));
+    const fields = core.cleanFields(c.kind, c.fields);
+    if (c.kind === 'evidence' && !fields.stance) fields.stance = 'supports';        // 지지/반박을 안 밝힌 근거는 지지로 둔다
+    T.nodes.push(core.mk(id, c.kind, p.id, title, fields, extra));
     if (c.ref != null) created[c.ref] = id;
     it.results.push(id);
     it.steps.push(`${label(title)} 제안`);
@@ -231,4 +255,4 @@ function applyOps(T, it, ops, meta) {
   return { applied: it.results.length + it.revs.length, skipped: rejected.reduce((s, x) => s + x.n, 0) };
 }
 
-module.exports = { OPS_SCHEMA, parseOps, recoverJson, applyOps };
+module.exports = { OPS_SCHEMA, parseJson, validateSchema, parseOps, schemaExampleLine, applyOps };

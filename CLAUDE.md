@@ -43,7 +43,7 @@
 시안의 노드 구조를 그대로 쓴다.
 
 ```
-node: { id, kind, parent, title, fields, status, stance?, rev?, prov }
+node: { id, kind, parent, title, fields, status, rev?, prov }
 kind:   seed | perspective | hypothesis | question | evidence
 status: draft(승인 대기) | accepted(확정) | recheck(재확인 필요) | excluded(제외)
 rev:    { title, fields, verdict: keep|exclude|null, note, prov }   // 기존 노드에 대한 엔진의 제안
@@ -51,13 +51,16 @@ rev:    { title, fields, verdict: keep|exclude|null, note, prov }   // 기존 �
 
 - 주장 = perspective, hypothesis / 근거 = question, evidence
 - 단계: seed → perspective → hypothesis → question → evidence. 근거(evidence)는 검증 항목 아래에 붙고, `/지형` 결과의 근거는 출발 관찰(seed) 바로 아래에 붙는다. 출발 관찰 아래 근거는 가설을 고쳐도 재확인으로 바뀌지 않는다(가설의 하위가 아니다). 출발 관찰을 고치면 아래 전부가 전파 대상이다.
-- 근거 노드의 필드: 근거 내용(main), 수치(num), 출처·연도(source), 연결(link), 한계(limit), 지지/반박(stance)
+- 근거 노드의 필드: 근거 내용(main), 수치(num), 출처·연도(source), 연결(link), 한계(limit), 지지/반박(stance). **stance도 `fields.stance` 한 곳에만 둔다** (예전 파일의 노드 최상위 `stance`는 읽을 때 `fields.stance`로 옮기고, 둘 다 있으면 `fields.stance`가 이긴다)
 - 같은 출처가 여러 주장을 받치면 노드를 공유하지 않고 주장마다 따로 만든다. 주장마다 연결과 한계가 다르기 때문이다.
 
 ## 코드가 지키는 규칙
 
 - **전파:** 주장 노드의 제목이나 내용이 바뀌어 확정되는 순간(수정안 승인이든 사람의 직접 수정이든), 그 아래 `accepted` 노드를 모두 `recheck`로 바꾼다. 그다음 대화에 "재확인 N · 빈 곳 M, 채울까요?" 버튼을 띄운다. 버튼은 대상 노드들에 `/조사`를 보낸다.
 - **확정 노드 보호:** 엔진이 `accepted`나 `recheck` 노드를 직접 고치면 받아들이지 않고 `rev`(제안)로 돌린다. 시안의 `agentWrite()`가 기준이다. 3단계에서는 이걸 서버에서 한다.
+- **응답 읽기:** 엔진의 최종 응답은 JSON 문법 → `OPS_SCHEMA` 순서로 읽고, 두 단계의 실패를 구분한다. **문법이 깨진 JSON은 고쳐 읽지 않는다** (괄호 맞추기·앞부분만 건지기 없음). 읽지 못하면 이유와 오류 메시지를 담아(`prompts/retry.md`) **딱 한 번만** 다시 요청하고, 그래도 안 되면 아무것도 반영하지 않고 실패로 둔다. 두 응답의 원문은 `.hunchtrail/raw/`에 남고 화면의 "원문 보기"로 연다.
+- **빈 성공:** 반영된 제안이 0개이고 `reply`(설명)도 없으면 실패다. 설명이 있는 빈 결과는 정상 완료다.
+- **출력 모양은 스키마 한 곳에:** 응답 모양(키·값 목록)은 `OPS_SCHEMA`가 기준이다. 프롬프트에는 각 칸에 담을 내용만 둔다. 스키마를 받지 못하는 엔진(헤르메스)에는 서버가 `OPS_SCHEMA`에서 만든 예시 한 줄을 payload에 붙인다. 사람이 관리하는 JSON 예시는 두지 않는다.
 - **판단 기록:** 사람의 승인, 거절, 수정, 제외, 유지를 모아뒀다가 다음 메시지를 보낼 때 함께 보낸다. 보낸 뒤에는 비운다.
 - **빈 곳 판정:** 시안의 `gapOf()`가 기준이다.
 
@@ -72,6 +75,7 @@ rev:    { title, fields, verdict: keep|exclude|null, note, prov }   // 기존 �
 | `prompts/brief.md` | `/정리` | 1세션 3턴(엘리베이터 피치), `docs/sources/3-special-care-handoff-session.md` 6절(금지 주장) |
 | `prompts/ppt.md` | PPT로 받기 | `docs/sources/2-evidence-slides-verification-session.md` 첫 요청 문장 |
 | `prompts/start.md` | 출발 정리: 직감을 넣어 프로젝트가 시작되면 첫 턴에 자동으로, 출발 관찰을 고쳐 "다시 정리"할 때, "관점 넓히기" 버튼(요청은 "3번과 4번만 해줘. 기존 관점과 겹치지 않게") | 직감을 "누구 × 불편"의 관점과 가설로 정리 (`[직감]`에 입력 문장) |
+| `prompts/retry.md` | 엔진 응답을 읽지 못해 한 번만 다시 요청할 때 (`{종류}` JSON 문법 오류·스키마 위반, `{오류}` 오류 메시지) | 서버가 채워 보낸다 |
 | `prompts/terrain.md` | `/지형` (`research.md`의 4번 결과 형식·5번 출처 검증을 함께 붙인다) | 영역에 이미 있는 것: 시장·LG 동향·LG 특허 |
 | `prompts/lens-reality.md` · `lens-jobs.md` · `lens-musk.md` | `/다시보기` (렌즈 칩 현실점검·잡스·머스크 중 하나. 안 고르면 현실점검. 근거 규칙은 붙이지 않는다) | 다른 눈으로 다시 보기 |
 

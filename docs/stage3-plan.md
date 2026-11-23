@@ -59,7 +59,7 @@ trail.json을 쓰는 건 서버 하나뿐이다. 엔진은 trail.json을 읽기�
 | 키 | 내용 | 서버 검증 |
 |---|---|---|
 | `reply` | 대화에 보일 한두 문장 | 없음 |
-| `create[]` | `ref`, `kind`, `parent`(기존 id) 또는 `parentRef`(같은 응답의 ref), `title`, `fields`, `stance` | `kind`가 부모의 `CHILD[parent.kind]`와 맞는가, 부모가 살아 있는가(`alive()`). id·`status: draft`·`prov`는 서버가 붙인다 |
+| `create[]` | `ref`, `kind`, `parent`(기존 id) 또는 `parentRef`(같은 응답의 ref), `title`, `fields`(지지/반박은 `fields.stance`) | `kind`가 부모의 `CHILD[parent.kind]`와 맞는가, 부모가 살아 있는가(`alive()`). id·`status: draft`·`prov`는 서버가 붙인다 |
 | `revise[]` | `id`, `title`, `fields`, `verdict`(keep·exclude·null), `note` | 대상이 있는가, `excluded`가 아닌가. `verdict`는 `recheck` 노드에만 받는다 |
 | `brief` | `title`, `summary`, `problem`, `hypothesis`, `uncertainty` | `/정리` 턴에서만 받는다 |
 | `suggest` | `"research"` 또는 null | 자유 대화 턴에서만 받는다. 값이 있으면 "/조사로 찾을까요?" 버튼을 띄운다 |

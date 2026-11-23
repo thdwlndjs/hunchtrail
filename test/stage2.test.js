@@ -76,7 +76,7 @@ test('어긋난 제안만 버리고 나머지는 반영한다. 버린 것은 이
   const ops = {
     create: [
       { ref: 0, kind: 'question', parent: 'h1', title: '좋은 검증', fields: { main: 'm' } },
-      { ref: 1, kind: 'evidence', parent: null, parentRef: 0, title: '좋은 근거', fields: { main: 'm' }, stance: 'supports' },
+      { ref: 1, kind: 'evidence', parent: null, parentRef: 0, title: '좋은 근거', fields: { main: 'm', stance: 'supports' } },
       { ref: 2, kind: 'evidence', parent: 'h1', title: '종류 틀림', fields: {} },                       // 가설 아래 근거 X
       { ref: 3, kind: 'evidence', parent: null, parentRef: 2, title: '실패한 제안 아래', fields: {} },    // 상위가 못 들어감
       { ref: 4, kind: 'question', parent: 'nope', title: '없는 위치', fields: {} },
@@ -175,14 +175,21 @@ test('제안이 전부 어긋나면 failed로 표시하되 이유는 남는다',
   } finally { await t.srv.close(); }
 });
 
-test('엔진 응답이 JSON이 아니면 통째로 실패하고 원문을 남긴다', async () => {
-  const t = await boot(undefined, { factories: { mock: () => ({ capabilities: {}, async open() { return { sessionId: 'f' }; }, async send() { return { status: 'completed', finalText: '죄송하지만 JSON이 아니에요', files: [] }; }, cancel() {}, async close() {} }) } });
+test('엔진 응답이 JSON이 아니면 한 번만 다시 요청하고, 그래도 아니면 실패하며 두 원문을 모두 남긴다', async () => {
+  const sent = [];
+  const t = await boot(undefined, { factories: { mock: () => ({ capabilities: {}, async open() { return { sessionId: 'f' }; }, async send(sid, req) { sent.push(req.text); return { status: 'completed', finalText: sent.length === 1 ? '죄송하지만 JSON이 아니에요' : '이번에도 JSON이 아니에요', files: [] }; }, cancel() {}, async close() {} }) } });
   try {
+    const before = JSON.stringify((await t.get('/api/state')).json.trail.nodes);
     const r = await t.post('/api/intents', { type: 'research', target: 'h1' });
     const it = await settled(t, r.json.id);
     assert.equal(it.status, 'failed');
-    assert.match(it.error, /제안을 읽지 못했어요/);
-    assert.match(it.raw, /죄송하지만/);
+    assert.equal(sent.length, 2);                                                  // 최초 1번 + 재요청 1번, 더 없다
+    assert.match(sent[1], /JSON 문법 오류/); assert.match(sent[1], /Unexpected token/);   // 실패 종류와 오류 메시지가 재요청에 실린다
+    assert.match(it.error, /두 번/);
+    assert.equal(it.rawFiles.length, 2);
+    assert.equal((await t.get('/api/raw/' + encodeURIComponent(it.rawFiles[0].name))).buf.toString('utf8'), '죄송하지만 JSON이 아니에요');
+    assert.equal((await t.get('/api/raw/' + encodeURIComponent(it.rawFiles[1].name))).buf.toString('utf8'), '이번에도 JSON이 아니에요');
+    assert.equal(JSON.stringify((await t.get('/api/state')).json.trail.nodes), before);   // 실패한 응답은 아무것도 반영하지 않는다
   } finally { await t.srv.close(); }
 });
 
@@ -218,14 +225,14 @@ test('실제 prompts/ 문구가 규칙대로 payload에 실린다', async () => 
 test('seed에서 /조사한 엔진이 단계를 parentRef로 이어서 내면 근거까지 전부 들어간다. 단계를 건너뛴 근거는 이유와 함께 버린다', () => {
   const T = { nodes: [require('../server/sample').sampleNodes()[0]], brief: {}, judgments: [], mut: 0 };
   const it = { id: 'i-c', type: 'research', steps: [], results: [], revs: [], out: {} };
-  const ev = (ref, parentRef, title) => ({ ref, kind: 'evidence', parent: null, parentRef, title, fields: { main: 'm' }, stance: 'supports' });
+  const ev = (ref, parentRef, title) => ({ ref, kind: 'evidence', parent: null, parentRef, title, fields: { main: 'm', stance: 'supports' } });
   const ops = { create: [
-    { ref: 0, kind: 'perspective', parent: 's', parentRef: null, title: '시장 형성', fields: { main: 'm' }, stance: null },
-    { ref: 1, kind: 'hypothesis', parent: null, parentRef: 0, title: '수요가 있다', fields: { main: 'm' }, stance: null },
-    { ref: 2, kind: 'question', parent: null, parentRef: 1, title: '출하량 조사', fields: { main: 'm' }, stance: null },
+    { ref: 0, kind: 'perspective', parent: 's', parentRef: null, title: '시장 형성', fields: { main: 'm' } },
+    { ref: 1, kind: 'hypothesis', parent: null, parentRef: 0, title: '수요가 있다', fields: { main: 'm' } },
+    { ref: 2, kind: 'question', parent: null, parentRef: 1, title: '출하량 조사', fields: { main: 'm' } },
     ev(3, 2, '근거 A'), ev(4, 2, '근거 B'),
-    { ref: 5, kind: 'evidence', parent: null, parentRef: 0, title: '관점 바로 아래 근거', fields: {}, stance: 'supports' },     // 관점 아래에는 가설만
-    { ref: 6, kind: 'evidence', parent: 's', parentRef: null, title: '출발 관찰 바로 아래 근거', fields: { main: 'm' }, stance: 'supports' },   // 이제 가능 (/지형 결과)
+    { ref: 5, kind: 'evidence', parent: null, parentRef: 0, title: '관점 바로 아래 근거', fields: { stance: 'supports' } },     // 관점 아래에는 가설만
+    { ref: 6, kind: 'evidence', parent: 's', parentRef: null, title: '출발 관찰 바로 아래 근거', fields: { main: 'm', stance: 'supports' } },   // 이제 가능 (/지형 결과)
   ] };
   const r = applyOps(T, it, ops, { agent: 'Test' });
   assert.equal(r.applied, 6);
