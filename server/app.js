@@ -22,6 +22,8 @@ const os = require('os');
 const pkg = require('../package.json');
 const { sampleNodes, sampleBrief, emptyBrief } = require('./sample');
 const { TYPES, buildPayload, trailSummary } = require('./payload');
+// /다시보기의 렌즈 칩 이름 (칩을 고르지 않으면 현실점검)
+const LENS_LABEL = { reality: '현실점검', jobs: '잡스', musk: '머스크' };
 
 
 // 엔진 표. mock은 개발용이라 dev 실행에서만 쓴다.
@@ -42,6 +44,7 @@ class App extends EventEmitter {
     opts = opts || {};
     this.promptsDir = opts.promptsDir;
     this.forceEngine = opts.forceEngine || null;
+    this.autoStart = opts.autoStart !== false;          // 직감을 넣어 프로젝트가 시작되면 첫 턴을 출발 정리(start.md)로 자동으로 돌린다
     this.dev = !!opts.dev;                               // mock 엔진은 개발용 실행(--dev)에서만 쓴다
     this.factories = Object.assign({}, FACTORIES, opts.factories || {});
     if (!this.dev) delete this.factories.mock;
@@ -193,7 +196,7 @@ class App extends EventEmitter {
   requestIntents(body) {
     body = body || {};
     if (body.type === 'research' && body.targets === 'gaps') return this.fillGaps();
-    return this.createIntent(body.type, body.target, body.text);
+    return this.createIntent(body.type, body.target, body.text, { lens: body.lens, variant: body.variant });
   }
 
   _needEngine() { if (!this.session.engine) throw new ActionError('먼저 엔진을 골라주세요'); }
@@ -223,11 +226,11 @@ class App extends EventEmitter {
     return { ids };
   }
 
-  createIntent(type, targetId, text) {
+  createIntent(type, targetId, text, extra) {
     if (!TYPES[type]) throw new ActionError('알 수 없는 요청이에요');
     this._needEngine();
     this._needSeed();
-    const it = this._createIntent(type, targetId, text, {});
+    const it = this._createIntent(type, targetId, text, Object.assign({}, extra || {}));
     this._afterCreate();
     return { id: it.id };
   }
@@ -235,24 +238,33 @@ class App extends EventEmitter {
   _createIntent(type, targetId, text, opt) {
     const T = this.T;
     let t = core.node(T, targetId) || core.node(T, 's');
-    if (type === 'research' || type === 'free') {
+    if (type === 'research' || type === 'free' || type === 'lens') {
       if (t.status === 'draft' || t.rev) throw new ActionError('먼저 승인하거나 거절한 뒤 요청할 수 있어요');
       if (!core.alive(T, t)) throw new ActionError('제외된 항목이에요. 되살린 뒤 요청하세요');
       const d = this.activeFor(t.id);
       if (d && d.type === type) throw new ActionError('같은 요청이 이미 진행 중이에요');
-    } else t = core.node(T, 's');
+    } else {
+      t = core.node(T, 's');                              // 출발 정리·지형·정리·PPT는 늘 출발 관찰이 대상이다 (지형 결과의 부모는 항상 출발 관찰)
+      if (type === 'start' || type === 'terrain') {
+        const d = this.activeFor(t.id);
+        if (d && d.type === type) throw new ActionError('같은 요청이 이미 진행 중이에요');
+      }
+    }
     const js = opt.js !== undefined ? opt.js : core.drainJudgments(T);
     const s = this.session;
     const it = {
       id: core.uid('i'), type, target: t.id, text: String(text || '').trim().slice(0, 4000), status: 'queued', created: core.now(),
       steps: [], results: [], revs: [], progress: 0, withSummary: !!s.fresh, js: js.map(x => x),
     };
+    if (type === 'lens') it.lens = Object.prototype.hasOwnProperty.call(LENS_LABEL, opt.lens) ? opt.lens : 'reality';   // 칩을 안 고르면 현실점검
+    if (opt.variant === 'expand' && type === 'start') it.variant = 'expand';
     s.fresh = false;
-    it.sum = ['trail 약속', type !== 'free' ? TYPES[type].label + ' 규칙' : null,
-      (type === 'research' || type === 'free') ? '@' + core.short(t.title, 10) : null,
+    const ruleLabel = type === 'free' ? null : type === 'lens' ? `/다시보기 · ${LENS_LABEL[it.lens]} 규칙` : type === 'terrain' ? '/지형 규칙 + 근거 결과·출처 규칙' : TYPES[type].label + ' 규칙';
+    it.sum = ['trail 약속', ruleLabel,
+      (type === 'research' || type === 'free' || type === 'lens') ? '@' + core.short(t.title, 10) : null,
       it.withSummary ? 'trail 요약' : null, js.length ? `판단 ${js.length}건` : null].filter(Boolean).join(' + ');
     this.chat.intents.push(it);
-    if (!opt.noUser) this.chat.thread.push({ kind: 'user', text: it.text, type, target: (type === 'research' || type === 'free') ? t.id : null, js: js.map(core.fmtJ) });
+    if (!opt.noUser) this.chat.thread.push({ kind: 'user', text: it.text, type, lens: it.lens, target: (type === 'research' || type === 'free' || type === 'lens') ? t.id : null, js: js.map(core.fmtJ) });
     this.chat.thread.push({ kind: 'agent', id: it.id });
     return it;
   }
@@ -377,7 +389,7 @@ class App extends EventEmitter {
       this._emitChat();
     };
     try {
-      const P = prompts.loadFor(it.type, this.promptsDir);
+      const P = prompts.loadFor(it.type, this.promptsDir, { lens: it.lens });
       const ad = await this._adapter();
       const o = await ad.open(s.sessionId ? { resumeId: s.sessionId } : {});
       if (s.sessionId && !o.resumed) {                // 이전 스레드를 이어받지 못해 새로 열렸다: 첫 턴처럼 trail 요약을 넣는다
@@ -397,7 +409,7 @@ class App extends EventEmitter {
       const res = await ad.send(s.sessionId, {
         text: it.payload, schema: ad.capabilities && ad.capabilities.schema ? OPS_SCHEMA : null,
         mode: it.type === 'ppt' ? 'write' : 'read',      // PPT 턴만 out/에 쓴다. 나머지는 읽기 전용
-        meta: { type: it.type, targetId: it.target, request: it.text },
+        meta: { type: it.type, targetId: it.target, request: it.text, lens: it.lens, variant: it.variant },
       }, onEvent);
       if (!this.chat.intents.includes(it)) return;    // 그사이 프로젝트가 새로 시작됐다
       if (res.status === 'cancelled' || it.cancel) {
@@ -407,6 +419,7 @@ class App extends EventEmitter {
       } else if (res.status !== 'completed') {
         const err = new Error(res.error || '엔진이 턴을 끝내지 못했어요'); err.code = res.code; throw err;
       } else {
+        if (res.note) it.steps.push(res.note);
         this._finish(it, res, eng, started);
       }
     } catch (e) {
@@ -452,6 +465,7 @@ class App extends EventEmitter {
 
   _finish(it, res, eng, started) {
     const parsed = parseOps(res.finalText);
+    if (parsed.ok && parsed.repaired) it.steps.push('응답 JSON이 중간에 깨져 있어서, 읽을 수 있는 앞부분의 제안만 받았어요');
     if (!parsed.ok) {
       it.status = 'failed'; it.error = '제안을 읽지 못했어요. ' + parsed.error; it.raw = String(res.finalText || '').slice(0, 8000);
       it.steps.push(it.error);
@@ -528,6 +542,12 @@ class App extends EventEmitter {
     this.store.chat = { thread: [{ kind: 'welcome' }], intents: [] };
     s.n++; s.sessionId = null; s.fresh = false;
     this.store.touch('trail', 'chat', 'session');
+    // 직감을 넣어 시작하면 첫 엔진 턴을 출발 정리로 자동으로 돌린다 (예시 데이터와 엔진을 아직 안 골랐을 때는 건너뛴다)
+    if (!body.sample && this.autoStart && s.engine) {
+      this.chat.thread.push({ kind: 'user', text: core.node(this.T, 's').fields.main, type: 'start', target: null, js: [] });
+      this._createIntent('start', 's', '', { noUser: true, js: [] });
+      this._afterCreate();
+    }
     this._emitTrail(); this._emitChat(); this._emitEngine();
     return {};
   }
@@ -557,4 +577,4 @@ class App extends EventEmitter {
   }
 }
 
-module.exports = { App, ActionError, buildPayload, trailSummary, ENGINES, TYPES, REAL_ENGINES };
+module.exports = { App, ActionError, buildPayload, trailSummary, ENGINES, TYPES, REAL_ENGINES, LENS_LABEL };

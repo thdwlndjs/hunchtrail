@@ -107,10 +107,58 @@ function researchOps(T, t) {
   return { create, revise };
 }
 
+// ---- 출발 정리 · 지형 · 다시보기 (시뮬레이션) ----
+const LENS_NAME = { reality: '현실점검', jobs: '잡스', musk: '머스크' };
+function startOps(T, meta) {
+  const seed = core.node(T, 's');
+  const text = (seed && (seed.fields.main || seed.title)) || '';
+  const expand = meta.variant === 'expand';
+  const used = new Set(T.nodes.map(n => n.title));
+  const pool = [
+    ['사용자: 현장에서 손을 못 쓰는 사람 × 정보를 찾느라 흐름이 끊기는 불편', '현장 사용자'],
+    ['지불자: 구매를 결정하는 조직 × 사용자가 생산성을 잃는 비용', '구매 조직'],
+    ['선물하는 사람 × 받는 사람이 못 쓰고 둔다는 걱정', '선물하는 사람'],
+    ['국내 일반 소비자 × 쓸 상황이 드문데 값은 비싸다는 불편', '일반 소비자'],
+    ['관리자 × 사용자 상태를 몰라 늦게 대응하는 불편', '관리자'],
+  ].filter(x => !used.has(x[0]));
+  const n = expand ? 2 : 3;
+  const picked = pool.slice(0, n);
+  const ops = { reply: '', create: [], revise: [], brief: null, suggest: null };
+  if (!expand) ops.revise.push({ id: 's', title: `고객 문제 한 줄: ${core.short(text, 14)} (시뮬레이션)`, fields: { main: `직감의 형태: 해결책 아이디어(시뮬레이션). 사용자와 지불자를 나눠 봤어요. 지역은 정해지지 않아 국내로 둬요. 원문: ${text}` }, verdict: null, note: '직감을 출발점으로 정리한 제안이에요.' });
+  picked.forEach(([title, who]) => {
+    const ref = ops.create.length;
+    ops.create.push({ ref, kind: 'perspective', parent: 's', parentRef: null, title, fields: { main: `누구: ${who} · 상황: (시뮬레이션) · 불편: (시뮬레이션)`, why: '기존: (시뮬레이션) / LG: (시뮬레이션) / 채널: 리뷰·커뮤니티' }, stance: null });
+    ops.create.push({ ref: ref + 1, kind: 'hypothesis', parent: null, parentRef: ref, title: `${who}이(가) 이 불편을 실제로 겪고 돈을 낸다`, fields: { main: `${who}이(가) 실제로 불편을 겪고 지불한다`, link: '이 관점의 사용자·지불자 구분에서 이어져요', falsify: '인터뷰 10곳 중 3곳 미만이 불편을 말하면 틀린 것' }, stance: null });
+  });
+  ops.reply = expand ? '겹치지 않는 관점을 더 냈어요. (시뮬레이션)' : '직감은 해결책 아이디어예요. 거꾸로 짚은 고객 문제로 관점을 냈어요. (시뮬레이션)';
+  return ops;
+}
+function terrainOps(T) {
+  const have = core.children(T, 's').filter(c => c.kind === 'evidence').length;
+  const mk = (i, sec, title, extra) => ({ ref: i, kind: 'evidence', parent: 's', parentRef: null, title, stance: 'supports', fields: Object.assign({ main: '(시뮬레이션) 지형 조사 결과', source: '시뮬레이션 출처(실제 조사 아님) · 2025', link: sec + ' (시뮬레이션) 이 영역에 이미 있는 것', limit: '(시뮬레이션) 확인 범위 한정' }, extra || {}) });
+  return { reply: 'A 이미 존재하는 시장, B LG 동향, C 특허·초기 신호를 봤어요. (시뮬레이션)', create: [
+    mk(0, '③', `지형 ${have + 1}: 유사 제품·서비스와 대체재`, { num: '(시뮬레이션) 출시 2023' }),
+    mk(1, '④', `지형 ${have + 2}: 경쟁사 규모`, { num: '(시뮬레이션) 매출 N억' }),
+    mk(2, '⑦', `지형 ${have + 3}: LG전자 동향과 공개 특허`, { num: '(시뮬레이션) 출원 3건' }),
+  ], revise: [], brief: null, suggest: null };
+}
+function lensOps(T, meta) {
+  const t = core.node(T, meta.targetId) || core.node(T, 's');
+  const name = LENS_NAME[meta.lens] || '현실점검';
+  const ops = { reply: `${name} 렌즈로 봤어요. (시뮬레이션)`, create: [], revise: [{ id: t.id, title: null, fields: {}, verdict: null, note: `(${name} 시뮬레이션) 약점: 누가 협조하고 누가 돈을 내는지가 아직 비어 있어요.` }], brief: null, suggest: null };
+  if (t.kind === 'perspective') ops.create.push({ ref: 0, kind: 'hypothesis', parent: t.id, parentRef: null, title: `(${name}) 반박 가설: 사용자는 있지만 돈 낼 사람이 없다`, fields: { main: '(시뮬레이션) 반박 가설', link: '약점 점검에서 이어져요', falsify: '(시뮬레이션) 지불 사례가 3곳 이상이면 틀린 것' }, stance: null });
+  else if (t.kind === 'hypothesis' && t.parent) ops.create.push({ ref: 0, kind: 'hypothesis', parent: t.parent, parentRef: null, title: `(${name}) 대안 가설: 다른 사용자가 먼저다`, fields: { main: '(시뮬레이션) 대안 가설', link: '약점 점검에서 이어져요', falsify: '(시뮬레이션) 반증 조건' }, stance: null });
+  else if (t.kind === 'seed') ops.create.push({ ref: 0, kind: 'perspective', parent: 's', parentRef: null, title: `(${name}) 대안 관점: 문제를 거꾸로 본다`, fields: { main: '(시뮬레이션) 대안 관점', why: '기존: (시뮬레이션)' }, stance: null });
+  return ops;
+}
+
 function steps(type, T, t, meta, ops) {
   const out = [];
   if (type === 'research') out.push(`trail.json에서 ‘${core.short(t.title, 14)}’ 주변을 읽었어요`, '지지·반박 양쪽 자료를 검색했어요 (시뮬레이션)');
   else if (type === 'brief') out.push('확정 노드만 읽고 Brief를 다시 쓰는 중');
+  else if (type === 'start') out.push('직감의 형태를 가리고, 사용자와 지불자를 나누는 중');
+  else if (type === 'terrain') out.push('웹 검색: 이미 존재하는 시장 · LG 동향 · 공개 특허 (시뮬레이션)');
+  else if (type === 'lens') out.push('다른 눈으로 약점을 찾는 중');
   else if (type === 'ppt') out.push('엑셀 경로를 읽었어요', '(시뮬레이션) mock 엔진은 PPT를 만들지 않아요');
   else out.push('자유 대화 · 근거 규칙 없음');
   if (type === 'research' && !ops.create.length && !ops.revise.length) out.push('채울 곳이 없어요');
@@ -120,6 +168,9 @@ function steps(type, T, t, meta, ops) {
 function makeOps(T, meta) {
   const t = core.node(T, meta.targetId) || core.node(T, 's');
   const ops = { reply: '', create: [], revise: [], brief: null, suggest: null };
+  if (meta.type === 'start') return startOps(T, meta);
+  if (meta.type === 'terrain') return terrainOps(T);
+  if (meta.type === 'lens') return lensOps(T, meta);
   if (meta.type === 'research') {
     const r = researchOps(T, t);
     ops.create = r.create.map((c, i) => Object.assign({ ref: i }, c));

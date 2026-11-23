@@ -128,6 +128,9 @@ function createClaude(opts) {
       persistSession: true,
       stderr: d => log('stderr', { text: String(d).slice(0, 300) }),
     };
+    // 비용 상한은 기본으로 걸지 않는다. SDK의 maxBudgetUsd는 하드 상한이 아니었다 (2.5로 걸었는데 4.6이 나갔다). 명시한 경우에만 넘긴다.
+    const cap = opts.maxBudgetUsd || Number(process.env.HUNCHTRAIL_MAX_BUDGET_USD);
+    if (cap > 0) options.maxBudgetUsd = cap;
     if (opts.model) options.model = opts.model;
     if (opts.effort) options.effort = opts.effort;
     if (started.has(sid)) options.resume = sid; else options.sessionId = sid;
@@ -135,6 +138,7 @@ function createClaude(opts) {
     log('turn', { mode, resume: !!options.resume, schema: !!req.schema, chars: String(req.text || '').length });
 
     let result = null;
+    let lastStructured = null;          // 모델이 StructuredOutput 도구로 낸 마지막 응답 (SDK의 스키마 검증을 못 넘겨도 우리가 다시 검증한다)
     try {
       const q = s.query({ prompt: req.text, options });
       for await (const m of q) {
@@ -144,7 +148,7 @@ function createClaude(opts) {
           emit({ kind: 'think', text: `Claude 세션 시작 · ${m.model || ''}` });
         } else if (m.type === 'assistant' && m.message && Array.isArray(m.message.content)) {
           for (const b of m.message.content) {
-            if (b.type === 'tool_use') { const d = describeTool(b); if (d) emit(d); }
+            if (b.type === 'tool_use') { if (b.name === 'StructuredOutput' && b.input && typeof b.input === 'object') lastStructured = b.input; const d = describeTool(b); if (d) emit(d); }
             else if (b.type === 'text' && b.text && b.text.trim() && !req.schema) emit({ kind: 'think', text: clip(b.text, 160) });
           }
         } else if (m.type === 'result') { result = m; break; }
@@ -161,14 +165,23 @@ function createClaude(opts) {
     if (st.cancelled) return { status: 'cancelled', finalText: '', files: [] };
     if (!result) return { status: 'failed', finalText: '', files: [], error: 'Claude가 결과 없이 끝났어요' };
     log('result', { subtype: result.subtype, is_error: result.is_error, turns: result.num_turns, ms: result.duration_ms, cost: result.total_cost_usd, denials: (result.permission_denials || []).length });
-    return toResult(result);
+    return toResult(result, lastStructured);
   }
 
-  function toResult(r) {
+  // lastStructured: SDK가 스키마 재시도를 다 써서 실패로 끝낸 경우에도, 조사해 온 마지막 응답은 버리지 않는다.
+  // 서버가 제안을 하나씩 다시 검증해서 맞는 것만 받고 어긋난 것은 이유와 함께 버린다 (ops.applyOps).
+  function toResult(r, lastStructured) {
     const text = typeof r.result === 'string' ? r.result : '';
     if (r.subtype === 'success' && !r.is_error) {
       const so = r.structured_output;
       return { status: 'completed', finalText: so != null ? (typeof so === 'string' ? so : JSON.stringify(so)) : text, files: [] };
+    }
+    if ((r.subtype === 'error_max_structured_output_retries' || r.subtype === 'error_max_budget_usd') && lastStructured) {
+      // 모델이 낸 도구 입력이 JSON으로 읽히지 않으면 SDK는 원문을 __unparsedToolInput에 담아 둔다. 그 글을 서버가 앞부분이라도 건져 본다.
+      const raw0 = lastStructured.__unparsedToolInput;
+      const unparsed = raw0 == null ? null : (typeof raw0 === 'string' ? raw0 : JSON.stringify(raw0));   // 실제로는 문자열이 아닌 값이 올 수도 있었다 (세 번째 실제 실행)
+      log('salvage', { reason: r.subtype, unparsed: !!unparsed, rawType: raw0 == null ? 'none' : typeof raw0, chars: unparsed ? unparsed.length : 0, keys: unparsed ? '' : Object.keys(lastStructured).join(',') });
+      return { status: 'completed', finalText: unparsed != null ? unparsed : JSON.stringify(lastStructured), files: [], note: unparsed != null ? 'Claude의 응답 JSON이 깨져 있어서 서버가 읽을 수 있는 부분만 받으려고 했어요' : 'Claude의 스키마 검증은 못 넘겼지만 마지막 응답을 서버가 다시 검증해서 받았어요' };
     }
     let error = text || '턴이 실패했어요', code = r.subtype || null;
     if (r.subtype === 'error_max_turns') error = 'Claude가 턴 횟수 한도에 걸렸어요';

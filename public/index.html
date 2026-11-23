@@ -113,6 +113,13 @@
   /* stage */
   .startscr{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px}
   .startscr[hidden]{display:none}
+  .cin{position:relative}
+  .slashmenu{position:absolute;left:12px;right:12px;bottom:100%;margin-bottom:6px;background:#fff;border:1px solid var(--line2);border-radius:12px;box-shadow:0 8px 24px -8px rgba(10,10,10,.18);padding:4px;z-index:20}
+  .slashmenu[hidden]{display:none}
+  .sopt{display:flex;gap:10px;align-items:baseline;width:100%;text-align:left;padding:8px 10px;border-radius:8px;font-size:13px;color:var(--sub)}
+  .sopt b{color:var(--ink);font-weight:600;min-width:64px}.sopt.on,.sopt:hover{background:var(--soft)}
+  .lenschips{display:flex;gap:6px;margin:2px 0 6px}.lenschips[hidden]{display:none}
+  .lchip{font-size:12.5px;padding:3px 11px;border-radius:999px;border:1px solid var(--line2);background:#fff;color:var(--sub)}.lchip.on{background:var(--ink);border-color:var(--ink);color:#fff}
   .engscr{z-index:40;overflow:auto;align-items:flex-start;padding-top:48px}
   .engcard{width:min(620px,100%);gap:14px}
   .engopt{border:1px solid var(--line2);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;background:var(--bg)}
@@ -309,10 +316,12 @@
       <div class="chat-hdr"><b>에이전트</b><span class="sub" id="chatSub"></span><button class="ib" id="newChat" title="새 대화 (상태를 들고 새 세션 시작)" aria-label="새 대화">＋</button><button class="ib" id="chatCollapse" title="대화 패널 접기" aria-label="대화 패널 접기"><svg class="i"><use href="#i-panel"/></svg></button></div>
       <div class="thread" id="thread" aria-live="polite"></div>
       <div class="cin">
+        <div class="slashmenu" id="slashMenu" hidden role="listbox" aria-label="화면 안 명령"></div>
         <form class="box" id="chatForm">
           <div id="mentionWrap"></div>
+          <div class="lenschips" id="lensChips" hidden aria-label="렌즈"></div>
           <textarea id="chatInput" rows="2" aria-label="에이전트에게 요청"></textarea>
-          <div class="box-bot"><span class="hint">/조사 /정리 · 그 외는 자유롭게 · Enter 전송</span><button class="send" type="submit" aria-label="전송"><svg class="i"><use href="#i-up"/></svg></button></div>
+          <div class="box-bot"><span class="hint">/ 를 치면 명령 · 그 외는 자유롭게 · Enter 전송</span><button class="send" type="submit" aria-label="전송"><svg class="i"><use href="#i-up"/></svg></button></div>
         </form>
       </div>
     </aside>
@@ -416,8 +425,11 @@ const SLOTS={
 };
 const STATUS={draft:'승인 대기',accepted:'확정',recheck:'재확인 필요',excluded:'제외'};
 /* 슬래시는 두 개만. 그 외는 자유 대화 */
-const TYPES={research:{label:'/조사',done:'조사 완료'},brief:{label:'/정리',done:'정리 완료'},free:{label:'대화',done:'응답'},ppt:{label:'PPT로 받기',done:'PPT 생성'}};
-const SLASH={'/조사':'research','/정리':'brief'};
+const TYPES={research:{label:'/조사',done:'조사 완료'},brief:{label:'/정리',done:'정리 완료'},free:{label:'대화',done:'응답'},ppt:{label:'PPT로 받기',done:'PPT 생성'},start:{label:'출발 정리',done:'출발 정리 완료'},terrain:{label:'/지형',done:'지형 조사 완료'},lens:{label:'/다시보기',done:'다시보기 완료'}};
+const LENS_NAME={reality:'현실점검',jobs:'잡스',musk:'머스크'};
+/* 화면 안 명령은 네 개 */
+const SLASH={'/지형':'terrain','/다시보기':'lens','/조사':'research','/정리':'brief'};
+const COMMANDS=[['/지형','출발 관찰 주변의 지형 찾기 · 이미 있는 시장과 LG 동향·특허'],['/다시보기','다른 눈으로 다시 보기 · 현실점검 · 잡스 · 머스크'],['/조사','선택한 주장의 근거 찾기'],['/정리','Brief와 근거표 만들기']];
 let CONN={};
 const BR=[{bc:'#9fd9b6',cc:'rgba(132,216,165,.22)',ln:'#a9dcc0'},{bc:'#8ec0f0',cc:'rgba(110,170,240,.18)',ln:'#a8cdf3'},{bc:'#c3b5ef',cc:'rgba(170,150,235,.2)',ln:'#cbbff2'},{bc:'#efcf8f',cc:'rgba(235,190,100,.22)',ln:'#f0d8a6'},{bc:'#f0b0c6',cc:'rgba(235,150,180,.2)',ln:'#f2c1d2'},{bc:'#8ed6da',cc:'rgba(90,200,205,.2)',ln:'#aee0e3'}];
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -519,7 +531,8 @@ function drawEngineScreen(){const B=$('engineBox');B.replaceChildren();
   const f=el('div','engfoot');f.append(bt('상태 다시 확인','sbtn',()=>{post('/api/engine/health',{});toast('엔진 상태를 다시 확인하는 중…')}),bt('진단 정보 복사','sbtn',copyDiag));B.append(f)}
 async function copyDiag(){try{const j=await api('GET','/api/diagnostics');try{await navigator.clipboard.writeText(j.text);toast('진단 정보를 복사했어요. 문제를 알릴 때 붙여 넣어 주세요')}catch(_){const w=window.open('','_blank');if(w){w.document.title='진단 정보';const pre=w.document.createElement('pre');pre.textContent=j.text;pre.style.whiteSpace='pre-wrap';w.document.body.append(pre);toast('클립보드를 쓸 수 없어 새 탭에 띄웠어요')}else toast('복사하지 못했어요')}}catch(e){toast(e.message)}}
 /* ---------- 엔진 요청 ---------- */
-function createIntent(type,targetId,text){plusOpen=false;forceScroll=true;post('/api/intents',{type,target:targetId,text})}
+function createIntent(type,targetId,text,extra){plusOpen=false;forceScroll=true;post('/api/intents',Object.assign({type,target:targetId,text},extra||{}))}
+function expandPerspectives(){createIntent('start','s','3번과 4번만 해줘. 기존 관점과 겹치지 않게',{variant:'expand'})}
 function fillGaps(){post('/api/intents',{type:'research',targets:'gaps'})}
 function cancelIntent(id){post('/api/intents/'+encodeURIComponent(id)+'/cancel')}
 function exportXlsx(){const a=document.createElement('a');a.href='/api/export/xlsx';a.download='';document.body.append(a);a.click();setTimeout(()=>a.remove(),500);toast(rows().length?'엑셀을 내려받았어요 (근거표 · Brief 시트)':'근거표가 비어 있어요. 헤더만 담았어요')}
@@ -552,10 +565,12 @@ function activeFor(id){return intents.find(i=>i.target===id&&(i.status==='queued
 /* ---------- 사람의 판단 기록 (다음 턴에 함께 보냄) ---------- */
 /* ---------- 전파: 주장이 바뀌면 아래 확정 항목을 재확인으로 (코드가 지킴) ---------- */
 /* ---------- layout & canvas ---------- */
+/* 출발 관찰 바로 아래 근거(/지형 결과)는 관점과 같은 열에 놓는다 */
+const colOf=n=>(n.kind==='evidence'&&n.parent==='s')?'perspective':n.kind;
 function layout(){const pos={};let leaves=0;
   (function L(id){const n=node(id);const cs=collapsed.has(id)?[]:children(id);const h=n.kind==='seed'?SEEDH:NH;
-    if(!cs.length){const cy=TOP+leaves*LEAF+h/2;leaves++;pos[id]={x:XCOL[n.kind],cy,w:n.kind==='seed'?SEEDW:NW,h};return cy}
-    const ys=cs.map(c=>L(c.id));const cy=(ys[0]+ys[ys.length-1])/2;pos[id]={x:XCOL[n.kind],cy,w:n.kind==='seed'?SEEDW:NW,h};return cy})('s');
+    if(!cs.length){const cy=TOP+leaves*LEAF+h/2;leaves++;pos[id]={x:XCOL[colOf(n)],cy,w:n.kind==='seed'?SEEDW:NW,h};return cy}
+    const ys=cs.map(c=>L(c.id));const cy=(ys[0]+ys[ys.length-1])/2;pos[id]={x:XCOL[colOf(n)],cy,w:n.kind==='seed'?SEEDW:NW,h};return cy})('s');
   const h=TOP+leaves*LEAF+160;/* 폭은 실제로 그려진 열까지만. 출발 노드만 있을 때도 화면 가운데에 맞는다 */
   const w=Math.max(...Object.values(pos).map(p=>p.x+p.w))+120;return{pos,w,h}}
 function applyV(anim){const w=$('world');w.classList.toggle('anim',!!anim);w.style.transform=`translate(${V.x}px,${V.y}px) scale(${V.k})`;$('zoomVal').textContent=Math.round(V.k*100)+'%';if(anim)setTimeout(()=>w.classList.remove('anim'),420)}
@@ -564,7 +579,7 @@ function frame(id,anim){const L=layout();const p=L.pos[id];if(!p)return;const pa
   V.k=k;V.x=36-p.x*k;V.y=pane.clientHeight/2-p.cy*k;applyV(anim!==false)}
 function fitAll(anim){const L=layout();const pane=$('pane');const vw=visibleW(),vh=pane.clientHeight;const k=Math.max(.45,Math.min(1,Math.min((vw-40)/L.w,(vh-80)/L.h)));V.k=k;V.x=(vw-L.w*k)/2;V.y=Math.max(10,(vh-L.h*k)/2-20);applyV(anim)}
 function zoomAt(f,cx,cy){const nk=Math.max(.35,Math.min(1.8,V.k*f));const wx=(cx-V.x)/V.k,wy=(cy-V.y)/V.k;V.k=nk;V.x=cx-wx*nk;V.y=cy-wy*nk;applyV(false)}
-function revLabel(r){return r.verdict==='exclude'?'제외 후보':r.verdict==='keep'?'유지 제안':'수정안'}
+function revLabel(r){return r.verdict==='exclude'?'제외 후보':r.verdict==='keep'?'유지 제안':r.noteOnly?'메모 제안':'수정안'}
 function drawCanvas(){
   const L=layout();const svg=$('edges');svg.setAttribute('width',L.w);svg.setAttribute('height',L.h);svg.replaceChildren();
   const NS='http://www.w3.org/2000/svg';const box=$('nodes');box.replaceChildren();
@@ -585,7 +600,7 @@ function drawCanvas(){
     const px=sp.x+sp.w+10,py=sp.cy-12;const pl=bt('+','plus',()=>{plusOpen=!plusOpen;drawCanvas()},`${KIND[CHILD[s.kind]]} 추가`);pl.style.left=px+'px';pl.style.top=py+'px';pl.addEventListener('pointerdown',e=>e.stopPropagation());box.append(pl);
     if(plusOpen){const m=el('div','pmenu');m.style.left=(px+32)+'px';m.style.top=(sp.cy-24)+'px';m.addEventListener('pointerdown',e=>e.stopPropagation());
       const item=(ic,t,sm,fn)=>bt([icon(ic),(()=>{const d=el('span');d.append(document.createTextNode(t),el('small',null,sm));return d})()],'',()=>{plusOpen=false;fn()});
-      if(s.kind==='seed')m.append(item('i-spark','관점 넓히기','자유 대화 · 에이전트',()=>createIntent('free','s','관점을 더 넓혀줘')));
+      if(s.kind==='seed')m.append(item('i-spark','관점 넓히기','출발 정리 · 에이전트',expandPerspectives));
       else m.append(item('i-spark','/조사',s.kind==='perspective'?'가설과 근거 찾기':'근거 찾기 · 반박 포함',()=>createIntent('research',s.id,'')));
       m.append(item('i-pen','직접 추가',KIND[CHILD[s.kind]]+' · Tab',()=>addDirect(s.id)));box.append(m)}}
 }
@@ -593,7 +608,7 @@ function matchFilter(n){if(filter==='pending')return isPend(n);if(filter==='gap'
 function seedCard(n,p){const c=el('div','seedc'+(n.id===selected?' sel':''));c.style.left=p.x+'px';c.style.top=(p.cy-p.h/2)+'px';c.dataset.id=n.id;
   const h=el('div','sh');h.append(el('span',null,'◎'),el('span',null,short(n.title,20)));c.append(h,el('div','bar'));
   const cnt=k=>nodes.filter(x=>x.kind===k&&x.status!=='draft'&&alive(x)).length;c.append(el('div','meta',`관점 ${cnt('perspective')} · 가설 ${cnt('hypothesis')} · 검증 ${cnt('question')} · 근거 ${cnt('evidence')}`));
-  const a=el('div','act');a.append(icon('i-spark','i14'),document.createTextNode('관점 더 넓히기'));a.addEventListener('click',e=>{e.stopPropagation();createIntent('free','s','관점을 더 넓혀줘')});c.append(a);
+  const a=el('div','act');a.append(icon('i-spark','i14'),document.createTextNode('관점 더 넓히기'));a.addEventListener('click',e=>{e.stopPropagation();expandPerspectives()});c.append(a);
   c.addEventListener('click',()=>select('s'));return c}
 function nodeEl(n,p){const br=branchOf(n)||BR[0];const w=activeFor(n.id);
   const d=el('div','nd'+(n.id===selected?' sel':'')+(n.appear?' appear':'')+(filter!=='all'&&!matchFilter(n)?' dim':'')+(!alive(n)?' excl':''));
@@ -658,7 +673,7 @@ function renderPanel(){const P=$('panel');const n=node(selected);
   if(n.rev){const r=n.rev;const rb=el('div','revbox');rb.append(el('div','rvh','✧ 에이전트 제안 · '+revLabel(r)));if(r.note)rb.append(el('div','rvn',r.note));
     const d=el('div','rvd');let any=false;if(r.title!==n.title){const x=el('div');x.append(el('small',null,'제목'),el('s',null,n.title),document.createTextNode(' → '),el('b',null,r.title));d.append(x);any=true}
     for(const [k,label] of SLOTS[n.kind]){const a=n.fields[k]||'',z=r.fields[k]||'';if(a!==z){const x=el('div');x.append(el('small',null,label));if(a)x.append(el('s',null,a),document.createTextNode(' → '));x.append(el('b',null,z));d.append(x);any=true}}
-    if(any)rb.append(d);if(isClaim(n)&&any&&r.verdict!=='exclude')rb.append(el('div','rvn','승인하면 아래 확정 항목이 재확인으로 바뀌어요.'));
+    if(any)rb.append(d);if((isClaim(n)||n.kind==='seed')&&any&&r.verdict!=='exclude')rb.append(el('div','rvn','승인하면 아래 확정 항목이 재확인으로 바뀌어요.'));
     const ra=el('div','rva');ra.append(bt('거절','sbtn',()=>reject(n.id)),bt('승인','sbtn dark',()=>approve(n.id)));rb.append(ra);b.append(rb)}
   else if(n.status==='recheck'){const rc=el('div','rcbox');rc.append(el('div',null,'△ 상위 주장이 바뀌어서, 이 항목이 아직 맞는지 확인이 필요해요.'));const ra=el('div','rva');
     ra.append(bt('유지','sbtn',()=>keep(n.id)),bt('/조사로 재확인','sbtn dark',()=>createIntent('research',n.kind==='evidence'?n.id:n.parent,'')),bt('제외','sbtn',()=>exclude(n.id)));rc.append(ra);b.append(rc)}
@@ -691,8 +706,8 @@ function renderTree(){const L=$('tlist');const q=$('tsearch').value.trim();L.rep
 function parseSlash(v){v=(v||'').trim();const m=v.match(/^(\/\S+)\s*([\s\S]*)$/);if(m&&SLASH[m[1]])return{type:SLASH[m[1]],text:m[2].trim()};return{type:null,text:v}}
 /* 엔진이 확정 노드를 직접 고쳐도 클라이언트는 받아들이지 않고 rev(제안)로 돌린다 */
 /* ---------- Brief · 근거표 ---------- */
-function rows(){const out=[];order().forEach(n=>{if(n.kind!=='evidence'||!alive(n)||!(n.status==='accepted'||n.status==='recheck'))return;const q=node(n.parent);let h=q;while(h&&h.kind!=='hypothesis'&&h.parent)h=node(h.parent);const top=branchTop(n);const hy=h&&h.kind==='hypothesis'?h:null;
-  out.push({no:out.length+1,id:n.id,hid:hy?hy.id:null,cat:top?top.title:'',claim:hy?hy.title:(q?q.title:''),ev:(n.stance==='refutes'?'[반박] ':'')+(n.title||''),num:n.fields.num||'',src:n.fields.source||'',link:n.fields.link||'',limit:n.fields.limit||'',st:n.status,stl:n.status==='accepted'?'✅ 확보':'⚠️ 재확인'})});return out}
+function rows(){const out=[];order().forEach(n=>{if(n.kind!=='evidence'||!alive(n)||!(n.status==='accepted'||n.status==='recheck'))return;const q=node(n.parent);let h=q;while(h&&h.kind!=='hypothesis'&&h.parent)h=node(h.parent);const direct=n.parent==='s';const top=direct?null:branchTop(n);const hy=h&&h.kind==='hypothesis'?h:null;const lk=(n.fields.link||'').trim();const sd=briefSections.find(x=>x.n===lk[0]);
+  out.push({no:out.length+1,id:n.id,hid:hy?hy.id:null,cat:direct?(sd?sd.n+' '+sd.label:'출발 관찰'):(top?top.title:''),claim:hy?hy.title:(direct?'지형 · '+(q?q.title:''):(q?q.title:'')),ev:(n.stance==='refutes'?'[반박] ':'')+(n.title||''),num:n.fields.num||'',src:n.fields.source||'',link:n.fields.link||'',limit:n.fields.limit||'',st:n.status,stl:n.status==='accepted'?'✅ 확보':'⚠️ 재확인'})});return out}
 function briefText(){const sec=briefSections.map((x,i)=>`[${x.n} ${x.label}]\n${(brief.s&&brief.s[i])||'—'}`).join('\n\n');return `${brief.title}\n\n${sec}\n\n[엘리베이터 피치]\n${brief.pitch||'—'}`}
 function copyBrief(){const t=briefText();try{navigator.clipboard.writeText(t).then(()=>toast('Brief를 복사했어요'),()=>toast('복사하지 못했어요'))}catch(_){toast('복사하지 못했어요')}}
 /* 엑셀은 클라이언트가 바로 만든다 (의존성 없는 최소 xlsx) */
@@ -701,16 +716,20 @@ function exportPpt(){createIntent('ppt','s','PPT로 받기')}
 /* ---------- chat ---------- */
 let forceScroll=false;
 function renderThread(){const box=$('thread');const near=box.scrollHeight-box.scrollTop-box.clientHeight<80;const top=box.scrollTop;box.replaceChildren();const {g,r}=counts();
-  for(const m of thread){
+  const lastRe=thread.map(x=>x.kind).lastIndexOf('restart');
+  for(const [ix,m] of thread.entries()){
+    if(m.kind==='restart'){if(ix!==lastRe)continue;const a=el('div','a prop');a.append(el('div','ph1','△ 출발 관찰을 고쳤어요'),el('p',null,'고친 내용으로 관점과 가설을 다시 정리할 수 있어요. 기존 관점과 가설은 지우지 않고, 전파 규칙대로 재확인으로 남아요.'));const q=el('div','qline');q.append(bt('출발부터 다시 정리할까요?','sbtn dark',()=>createIntent('start','s','')));a.append(q);box.append(a);continue}
     if(m.kind==='welcome'){const w=el('div','welcome');w.append(el('h3',null,'논리 하나 고치면, 근거표를 처음부터 다시 맞추나요?'),el('p',null,'주장을 고쳐도 어떤 근거가 아직 맞고 어디가 새로 비었는지 바로 보이게 합니다. 노드를 선택하면 @대상이 되고, 에이전트의 제안은 승인해야 확정돼요.'));
       [['△',`빈 곳 ${g} · 재확인 ${r} 채우기 (/조사)`,fillGaps],['▣','/정리로 Brief · 근거표 만들기',()=>createIntent('brief','s','')],['◎','내 직감으로 새로 시작',startNew]].forEach(([ic,t,f])=>{const b=el('button','wbtn');b.type='button';b.append(el('i',null,ic),document.createTextNode(t));b.addEventListener('click',f);w.append(b)});box.append(w);continue}
     if(m.kind==='note'){box.append(el('div','note',m.text));continue}
-    if(m.kind==='user'){const u=el('div','u');if(m.target){const n=node(m.target);const t=el('span','mt','@'+(n?short(n.title||'제목 없음',14):'삭제됨'));if(n)t.addEventListener('click',()=>select(n.id));u.append(t)}u.append(document.createTextNode(m.text||TYPES[m.type].label));box.append(u);
+    if(m.kind==='user'){const u=el('div','u');if(m.target){const n=node(m.target);const t=el('span','mt','@'+(n?short(n.title||'제목 없음',14):'삭제됨'));if(n)t.addEventListener('click',()=>select(n.id));u.append(t)}u.append(document.createTextNode((m.type==='lens'?'/다시보기 · '+(LENS_NAME[m.lens]||'현실점검')+(m.text?' ':''):'')+(m.text||(m.type==='lens'?'':TYPES[m.type].label))));box.append(u);
       if(m.js&&m.js.length){const d=el('details','jl');d.append(el('summary',null,`↳ 지난 턴 이후 사람의 판단 ${m.js.length}건을 함께 보냈어요`));const l=el('div');m.js.forEach(x=>l.append(el('div',null,x)));d.append(l);box.append(d)}continue}
     if(m.kind==='prop'){const a=el('div','a prop');const n=node(m.id);a.append(el('div','ph1',`△ 주장이 바뀌었어요 · ${short(m.title,24)}`));a.append(el('p',null,`아래 확정 항목 ${m.k}개를 재확인 필요로 바꿨어요. 지금 빈 곳 ${g}개 · 재확인 ${r}개예요.`));
       const q=el('div','qline');if(g+r)q.append(bt('채울까요? · /조사','sbtn dark',fillGaps));if(n)q.append(bt('위치 보기','sbtn',()=>{setFilter('recheck');select(n.id)}));a.append(q);box.append(a);continue}
     if(m.kind==='agent'){const it=intents.find(i=>i.id===m.id);if(it)box.append(agentMsg(it))}}
   if(forceScroll||near)box.scrollTop=box.scrollHeight;else box.scrollTop=top;forceScroll=false}
+/* 거부된 제안 본문을 읽기 좋게: 노드는 종류·제목·칸, 나머지는 JSON */
+function rejOpText(op){const arr=Array.isArray(op)?op:[op];return arr.map(o=>{if(o&&typeof o==='object'&&o.title!==undefined&&o.kind){const f=Object.entries(o.fields||{}).filter(([,v])=>v).map(([k,v])=>`  ${k}: ${v}`).join('\n');return `[${o.kind}${o.stance?' · '+o.stance:''}] ${o.title}${o.parent?'  (붙일 곳: '+o.parent+')':''}${f?'\n'+f:''}`}return JSON.stringify(o,null,2)}).join('\n\n')}
 function agentMsg(it){const a=el('div','a');const c=connInfo();
   if(it.status==='queued'){const th=el('div','think');th.append(el('span','ring'),document.createTextNode('대기 중'));a.append(th);const q=el('div','qline');q.append(document.createTextNode(`${c.via}로 전달 대기… 앞선 턴이 끝나면 시작해요.`));
     q.append(bt('취소','sbtn',()=>cancelIntent(it.id)));a.append(q);return a}
@@ -719,11 +738,11 @@ function agentMsg(it){const a=el('div','a');const c=connInfo();
   if(it.status==='running'||openThink.has(it.id)){const lg=el('div','tlog');(it.status==='running'?it.steps.slice(-3):it.steps).forEach(s=>lg.append(el('div',null,s)));a.append(lg);
     if(openThink.has(it.id)&&it.payload){const d=el('details','payload');d.open=openPay.has(it.id);d.addEventListener('toggle',()=>{d.open?openPay.add(it.id):openPay.delete(it.id)});d.append(el('summary',null,'엔진에 보낸 내용 보기'),el('pre',null,it.payload));a.append(d)}}
   if(it.status==='running')return a;
-  const d=el('div','done');const dc=el('span','dc');dc.append(icon('i-ck'));d.append(dc,document.createTextNode(TYPES[it.type].done));a.append(d);
+  const d=el('div','done');const dc=el('span','dc');dc.append(icon('i-ck'));d.append(dc,document.createTextNode(TYPES[it.type].done+(it.type==='lens'?' · '+(LENS_NAME[it.lens]||'현실점검'):'')));a.append(d);
   if(it.reply&&it.status!=='failed'){const rp=el('p','rp',it.reply);rp.style.color='var(--mut,#6b6b6b)';a.append(rp)}
-  if(it.rejected&&it.rejected.length){const tot=it.rejected.reduce((x,r)=>x+(r.n||1),0);const rb=el('div','rejbox');rb.append(el('b',null,`제안 ${tot}개는 넣지 못했어요`),document.createTextNode(' · 나머지는 반영했어요'));const ul=el('ul');it.rejected.forEach(r=>ul.append(el('li',null,`${r.what}: ${r.why}`)));rb.append(ul);a.append(rb)}
+  if(it.rejected&&it.rejected.length){const tot=it.rejected.reduce((x,r)=>x+(r.n||1),0);const rb=el('div','rejbox');rb.append(el('b',null,`제안 ${tot}개는 넣지 못했어요`),document.createTextNode(' · 나머지는 반영했어요'));const ul=el('ul');it.rejected.forEach(r=>{const li=el('li');li.append(document.createTextNode(`${r.what}: ${r.why}`));if(r.op!=null){const dd=el('details','payload');dd.append(el('summary',null,'넣지 못한 제안 본문 보기'),el('pre',null,rejOpText(r.op)));li.append(dd)}ul.append(li)});rb.append(ul);a.append(rb)}
   const t=node(it.target);const o=it.out||{};const p=el('p');const ln=id=>{const n=node(id);return bt(n?n.title||'제목 없음':'(거절됨)','lk'+(n?'':' gone'),()=>{if(n)select(n.id)})};
-  if(it.status==='failed'){p.textContent=it.error||'작업을 마치지 못했어요.';a.append(p);if(it.raw){const dd=el('details','payload');dd.append(el('summary',null,'엔진 응답 원문 보기'),el('pre',null,it.raw));a.append(dd)}return a}
+  if(it.status==='failed'){p.textContent=it.error||'작업을 마치지 못했어요.';a.append(p);if(it.raw){const dd=el('details','payload');dd.append(el('summary',null,'엔진 응답 원문 보기'),el('pre',null,it.raw));a.append(dd)}if(it.type==='start'){const q=el('div','qline');q.append(bt('출발 정리 다시 시도','sbtn dark',()=>createIntent('start','s',it.text||'',it.variant?{variant:it.variant}:{})));a.append(q)}return a}
   if(it.type==='brief'&&!(o.kind==='brief')){p.textContent='Brief를 갱신하지 못했어요. 이전 Brief가 그대로예요. 위에 넣지 못한 이유가 있어요.';a.append(p);return a}
   if(it.type==='brief'){p.textContent=`Brief와 근거표를 갱신했어요. 빈 곳 ${o.g||0}개와 재확인 ${o.r||0}개는 ⑥ 시장성 판단의 미확인 사항에 넣었어요.`;a.append(p);
     const q=el('div','qline');q.append(bt('Brief 열기','sbtn',()=>switchView('brief')),bt('근거표 열기','sbtn',()=>switchView('table')),bt('엑셀로 받기','sbtn',exportXlsx),bt('PPT로 받기','sbtn',exportPpt));a.append(q);return a}
@@ -736,14 +755,15 @@ function agentMsg(it){const a=el('div','a');const c=connInfo();
   if(rv.length){p.append(document.createTextNode(`기존 항목 ${rv.length}개에 제안을 달았어요: `));rv.forEach((r,i)=>{p.append(ln(r),document.createTextNode(i<rv.length-1?', ':'. '))})}
   const pend=res.filter(r=>{const n=node(r);return n&&n.status==='draft'}).length+rv.filter(r=>{const n=node(r);return n&&n.rev}).length;
   p.append(document.createTextNode(pend?`승인하면 확정돼요 (대기 ${pend}개).`:'모두 처리됐어요.'));
-  if(o.kind==='rev'&&t&&isClaim(t)&&pend)p.append(document.createTextNode(' 이 수정안을 승인하면 아래 확정 항목이 재확인으로 바뀌어요.'));
+  if(o.kind==='rev'&&t&&(isClaim(t)||t.kind==='seed')&&pend)p.append(document.createTextNode(' 이 수정안을 승인하면 아래 확정 항목이 재확인으로 바뀌어요.'));
+  if(it.type==='start'&&it.variant!=='expand'){a.append(p);const q=el('div','qline');q.append(bt('지형도 찾을까요? · /지형','sbtn dark',()=>createIntent('terrain','s','')));a.append(q);return a}
   a.append(p);return a}
 function gapTargets(){const ids=new Set();nodes.forEach(n=>{const g=gapOf(n);if(g&&g.type==='research'&&!n.rev){const q0=g.text==='반박 미탐색'?liveKids(n.id).find(q=>q.kind==='question'):null;ids.add(q0?q0.id:n.id)}if(n.status==='recheck'&&alive(n)&&!n.rev&&n.parent)ids.add(n.parent)});
   return [...ids].filter(id=>{const n=node(id);return n&&alive(n)&&n.status!=='draft'&&!n.rev&&!activeFor(id)&&!(n.kind==='evidence'&&ids.has(n.parent))})}
 function renderComposer(){const w=$('mentionWrap');w.replaceChildren();const n=node(selected);
   const lab=view==='brief'?'Opportunity Brief':view==='table'?'근거표':(n&&mentionOn?`${KIND[n.kind]} ${numOf(n)} ${n.title||'제목 없음'}`:null);
   if(lab){const m=el('span','mention');m.append(el('span',null,'@ '+lab),bt('×','',()=>{mentionOn=false;renderComposer()},'대상 지우기'));w.append(m)}
-  $('chatInput').placeholder=running?'진행 중인 턴이 끝나면 보낼 메시지를 미리 적어 두세요':'판단을 말하거나 /조사 · /정리를 쓰세요. 노드를 선택하면 @대상이 됩니다'}
+  $('chatInput').placeholder=running?'진행 중인 턴이 끝나면 보낼 메시지를 미리 적어 두세요':'판단을 말하거나 / 를 눌러 명령을 고르세요. 노드를 선택하면 @대상이 됩니다'}
 /* ---------- progress toast ---------- */
 function renderProgress(){const T=$('ptoast');if(!running||view!=='canvas'){T.hidden=true;return}T.hidden=false;T.replaceChildren();const r=el('div','r1');r.append(icon('i-spark'),el('span',null,`${running.agent}가 ${TYPES[running.type].label} 처리 중…`),bt('취소','tbtn',()=>cancelIntent(running.id)));
   const pb=el('div','pbar');const i=el('i');i.style.width=Math.round((running.progress||0.05)*100)+'%';pb.append(i);T.append(r,pb)}
@@ -815,9 +835,31 @@ document.addEventListener('click',e=>{if(!$('agentMenu').hidden&&!e.target.close
   pane.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)>3){drag.moved=true;pane.classList.add('grabbing')}if(drag.moved){V.x=drag.vx+dx;V.y=drag.vy+dy;applyV(false)}});
   const end=()=>{if(!drag)return;if(!drag.moved&&plusOpen){plusOpen=false;drawCanvas()}drag=null;pane.classList.remove('grabbing')};pane.addEventListener('pointerup',end);pane.addEventListener('pointercancel',end);
   pane.addEventListener('wheel',e=>{e.preventDefault();const r=pane.getBoundingClientRect();const d=e.deltaMode===1?e.deltaY*16:e.deltaY;zoomAt(Math.exp(-d*(e.ctrlKey?0.01:0.0022)),e.clientX-r.left,e.clientY-r.top)},{passive:false})})();
+let slashIdx=0,lensSel='reality',slashOff=false;
+const slashToken=()=>{const m=$('chatInput').value.match(/^\/(\S*)$/);return m?m[1]:null};
+const slashList=()=>{const tk=slashToken();return tk===null||slashOff?[]:COMMANDS.filter(c=>c[0].slice(1).startsWith(tk))};
+function drawSlash(){const M=$('slashMenu');const list=slashList();M.replaceChildren();M.hidden=!list.length;
+  if(slashIdx>=list.length)slashIdx=0;
+  list.forEach((c,i)=>{const b=el('button','sopt'+(i===slashIdx?' on':''));b.type='button';b.setAttribute('role','option');b.append(el('b',null,c[0]),el('span',null,c[1]));b.addEventListener('mousedown',e=>e.preventDefault());b.addEventListener('click',()=>pickSlash(c[0]));M.append(b)});
+  const isLens=/^\/다시보기(\s|$)/.test($('chatInput').value);const C=$('lensChips');C.hidden=!isLens;C.replaceChildren();
+  if(isLens)Object.entries(LENS_NAME).forEach(([k,l])=>{const b=el('button','lchip'+(k===lensSel?' on':''),l);b.type='button';b.addEventListener('mousedown',e=>e.preventDefault());b.addEventListener('click',()=>{lensSel=k;drawSlash();$('chatInput').focus()});C.append(b)})}
+function pickSlash(cmd){const I=$('chatInput');I.value=cmd+' ';slashOff=false;slashIdx=0;I.focus();drawSlash()}
+$('chatInput').addEventListener('input',()=>{slashOff=false;slashIdx=0;drawSlash()});
 $('chatForm').addEventListener('submit',e=>{e.preventDefault();const r=parseSlash($('chatInput').value);if(!r.text&&!r.type)return;
-  if(r.type==='brief')createIntent('brief','s',r.text);else{const n=view==='canvas'&&mentionOn&&node(selected)?node(selected):node('s');createIntent(r.type||'free',n.id,r.text)}$('chatInput').value=''});
-$('chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('chatForm').requestSubmit()}});
+  const cur=view==='canvas'&&mentionOn&&node(selected)?node(selected):node('s');
+  if(r.type==='brief'||r.type==='terrain')createIntent(r.type,'s',r.text);                 // 정리·지형은 늘 출발 관찰이 대상이다
+  else if(r.type==='lens')createIntent('lens',cur.id,r.text,{lens:lensSel});                // 칩을 안 고르면 현실점검
+  else createIntent(r.type||'free',cur.id,r.text);
+  $('chatInput').value='';lensSel='reality';slashOff=false;drawSlash()});
+$('chatInput').addEventListener('keydown',e=>{
+  const list=slashList();
+  if(list.length){
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();slashIdx=(slashIdx+(e.key==='ArrowDown'?1:-1)+list.length)%list.length;drawSlash();return}
+    if(e.key==='Escape'){e.preventDefault();slashOff=true;drawSlash();return}
+    const tk=slashToken();
+    if((e.key==='Tab'||(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!COMMANDS.some(c=>c[0]==='/'+tk)))){e.preventDefault();pickSlash(list[slashIdx][0]);return}
+  }
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('chatForm').requestSubmit()}});
 $('startBtn').addEventListener('click',startNew);
 $('resetBtn').addEventListener('click',()=>{if(node('s')&&!confirm('지금 작업을 지우고 예시 데이터로 바꿀까요? (노드·대화·Brief가 모두 바뀌어요)'))return;beginProject({sample:true})});
 $('startForm').addEventListener('submit',e=>{e.preventDefault();const v=$('startInput').value.trim();if(!v){toast('직감 한 줄을 적어주세요');$('startInput').focus();return}beginProject({seed:v}).then(()=>{$('startInput').value=''})});
@@ -831,7 +873,7 @@ $('briefEdit').addEventListener('submit',e=>{e.preventDefault();const patch={tit
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){if(!$('agentMenu').hidden){$('agentMenu').hidden=true;return}if(plusOpen){plusOpen=false;drawCanvas();return}if(batchOpen){batchOpen=false;renderBar();return}if(panelOpen&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){panelOpen=false;renderAll();return}}
   const t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'))return;if(e.metaKey||e.ctrlKey||e.altKey)return;
-  if(e.key==='/'){e.preventDefault();if(!ui.chatOpen||focusMode){ui.chatOpen=true;focusMode=false;applyUI();saveUI()}$('chatInput').focus();return}
+  if(e.key==='/'){e.preventDefault();if(!ui.chatOpen||focusMode){ui.chatOpen=true;focusMode=false;applyUI();saveUI()}$('chatInput').focus();if(!$('chatInput').value){$('chatInput').value='/';slashOff=false;drawSlash()}return}
   if(view!=='canvas')return;const n=node(selected);if(!n)return;
   if(e.key==='Tab'){if(CHILD[n.kind]&&n.status!=='draft'&&alive(n)){e.preventDefault();addDirect(n.id)}}
   else if(e.key==='Enter'&&n.parent&&n.status!=='draft'){e.preventDefault();addDirect(n.parent)}

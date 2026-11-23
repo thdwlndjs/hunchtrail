@@ -143,6 +143,52 @@ test('Claude: 진행 이벤트(검색·도구)와 실패 결과를 옮긴다', a
   assert.equal(r4.status, 'failed'); assert.equal(r4.code, 'usageLimitExceeded');
 });
 
+test('Claude: SDK가 스키마 재시도를 다 써서 실패해도 마지막 StructuredOutput 응답은 서버가 다시 검증해 받는다', async () => {
+  const ops = { reply: '조사했어요', create: [{ ref: 0, kind: 'evidence', parent: 's', parentRef: null, title: '지형 근거', fields: { main: 'm' }, stance: 'supports' }], revise: [], brief: null, suggest: null };
+  const t = claudeSetup(n => (n === 1
+    ? [initMsg('s'), toolUse('StructuredOutput', { reply: 'x', create: 'not-an-array' }), toolUse('StructuredOutput', ops), { type: 'result', subtype: 'error_max_structured_output_retries', is_error: true, result: '' }]
+    : [initMsg('s'), { type: 'result', subtype: 'error_max_structured_output_retries', is_error: true, result: '' }]));
+  const { sessionId } = await t.adapter.open({});
+  const r = await t.adapter.send(sessionId, { text: 'x', schema: OPS_SCHEMA, mode: 'read' }, () => {});
+  assert.equal(r.status, 'completed');                                       // 마지막 응답으로 이어간다
+  assert.deepEqual(JSON.parse(r.finalText), ops);
+  assert.match(r.note, /서버가 다시 검증/);
+  const r2 = await t.adapter.send(sessionId, { text: 'x', schema: OPS_SCHEMA, mode: 'read' }, () => {});
+  assert.equal(r2.status, 'failed');                                         // 건질 응답이 아예 없으면 그대로 실패
+  assert.match(r2.error, /JSON 스키마/);
+});
+
+test('Claude: 모델이 낸 JSON이 깨져 있으면(__unparsedToolInput) 그 원문을 넘겨 서버가 앞부분만 건진다', async () => {
+  const good = { ref: 0, kind: 'evidence', parent: 's', parentRef: null, title: '온전한 근거', fields: { main: 'm' }, stance: 'supports' };
+  const broken = '{"reply":"조사","create":[' + JSON.stringify(good) + ',{"ref":1,"kind":"evidence","parent":"s","title":"잘린 근거","fields":{"main":"끝이 안 닫';
+  const t = claudeSetup(() => [initMsg('s'), toolUse('StructuredOutput', { __unparsedToolInput: broken }), { type: 'result', subtype: 'error_max_structured_output_retries', is_error: true, result: '' }]);
+  const { sessionId } = await t.adapter.open({});
+  const r = await t.adapter.send(sessionId, { text: 'x', schema: OPS_SCHEMA, mode: 'read' }, () => {});
+  assert.equal(r.status, 'completed'); assert.equal(r.finalText, broken); assert.match(r.note, /깨져/);
+  assert.equal(t.sdk.calls[0].options.maxBudgetUsd, undefined);               // 상한은 명시했을 때만 (하드 상한이 아니라서 기본으로 걸지 않는다)
+  const p = require('../server/ops').parseOps(r.finalText);
+  assert.ok(p.ok && p.repaired); assert.equal(p.ops.create.length, 1); assert.equal(p.ops.create[0].title, '온전한 근거');
+});
+
+test('parseOps: 잘리거나 깨진 JSON에서 앞의 온전한 항목만 건지고, 문자열 안의 괄호·따옴표에 속지 않는다', () => {
+  const { parseOps, recoverJson } = require('../server/ops');
+  const item = (n, extra) => ({ ref: n, kind: 'evidence', parent: 's', title: '근거 ' + n + ' {괄호} [대괄호] "따옴표"', fields: { main: 'm ' + (extra || '') }, stance: 'supports' });
+  const full = JSON.stringify({ reply: '답', create: [item(0), item(1), item(2)], revise: [], brief: null, suggest: null });
+  assert.equal(parseOps(full).repaired, undefined);                              // 멀쩡하면 그대로
+  for (const cut of [full.length - 40, Math.floor(full.length * 0.7), Math.floor(full.length * 0.45)]) {
+    const p = parseOps(full.slice(0, cut));
+    assert.ok(p.ok && p.repaired, 'cut ' + cut);
+    assert.ok(p.ops.create.length >= 1 && p.ops.create.length <= 3);
+    assert.ok(p.ops.create.every((c, i) => c.title === item(i).title));          // 건진 것은 온전하다
+  }
+  const at = full.lastIndexOf('"main":"m "');                                  // 세 번째 항목 한가운데에서 문자열이 깨진 글
+  const quoteBreak = full.slice(0, at) + '"main":"m \\\\" 깨짐 ' + full.slice(at + 11);
+  const qb = parseOps(quoteBreak);
+  assert.ok(qb.ok && qb.repaired && qb.ops.create.length === 2);
+  assert.equal(parseOps('쓸 수 있는 JSON이 전혀 없는 글').ok, false);
+  assert.equal(recoverJson('{"reply": "x'), null);                               // 건질 항목이 없으면 null
+});
+
 test('Claude: 스키마가 없으면 최종 텍스트를 돌려준다', async () => {
   const t = claudeSetup(() => [initMsg('s'), { type: 'result', subtype: 'success', is_error: false, result: '```json\n{"reply":"a"}\n```' }]);
   const { sessionId } = await t.adapter.open({});

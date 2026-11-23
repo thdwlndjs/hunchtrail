@@ -11,7 +11,7 @@ const FIXTURE_PROMPTS = path.join(__dirname, 'fixtures', 'prompts');
 function tmpDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'hunchtrail-test-')); }
 
 async function boot(dir, extra) {
-  const srv = await start(Object.assign({ dir: dir || tmpDir(), port: 0, promptsDir: FIXTURE_PROMPTS, mock: { delay: 0 }, healthCheck: false, dev: true }, extra || {}));
+  const srv = await start(Object.assign({ dir: dir || tmpDir(), port: 0, promptsDir: FIXTURE_PROMPTS, mock: { delay: 0 }, healthCheck: false, dev: true, autoStart: false }, extra || {}));
   // 첫 실행은 빈 프로젝트다. 대부분의 테스트는 예시 데이터가 필요해서, 비어 있으면 예시를 불러 온다. { empty: true }면 그대로 둔다.
   if (!(extra && extra.empty) && !srv.app.T.nodes.length) srv.app.startProject({ sample: true });
   const call = (method, p, body, headers) => new Promise((resolve, reject) => {

@@ -5,7 +5,14 @@
 const fs = require('fs');
 const path = require('path');
 
-const FILES = { always: 'always.md', research: 'research.md', brief: 'brief.md', ppt: 'ppt.md' };
+const FILES = {
+  always: 'always.md', research: 'research.md', brief: 'brief.md', ppt: 'ppt.md',
+  start: 'start.md', terrain: 'terrain.md',
+  'lens-reality': 'lens-reality.md', 'lens-jobs': 'lens-jobs.md', 'lens-musk': 'lens-musk.md',
+};
+// /다시보기의 렌즈 칩 → 파일. 칩을 고르지 않으면 현실점검.
+const LENSES = { reality: 'lens-reality', jobs: 'lens-jobs', musk: 'lens-musk' };
+const DEFAULT_LENS = 'reality';
 const DEFAULT_DIR = path.join(__dirname, '..', 'prompts');
 
 class PromptError extends Error {}
@@ -22,11 +29,26 @@ function readOne(dir, key) {
   return text;
 }
 
-// type: research | brief | ppt | free. 해당하는 파일만 읽는다. 파일이 없으면 PromptError.
-function loadFor(type, dir) {
+// research.md의 4번(결과 보고 형식)과 5번(출처 및 최종 검증)을 문장 그대로 잘라 낸다. /지형이 함께 붙인다.
+// 1~3번(조사 대상·방법·원칙)과 끝의 [재확인] 단락은 붙이지 않는다.
+function researchTail(text) {
+  const i = text.search(/^4\. /m);
+  const five = text.search(/^5\. /m);
+  if (i < 0 || five < i) throw new PromptError('research.md에서 4번(결과 보고 형식)과 5번(출처 및 최종 검증)을 찾지 못했어요');
+  const j = text.search(/^\[재확인\]/m);
+  return text.slice(i, j > five ? j : text.length).trim();
+}
+
+// type: research | brief | ppt | start | terrain | lens | free. 해당하는 파일만 읽는다. 파일이 없으면 PromptError.
+//   terrain은 terrain.md + research.md의 4·5번, lens는 opts.lens(reality|jobs|musk, 기본 reality)에 맞는 렌즈 파일 하나.
+//   lens에는 근거 규칙(research.md)을 붙이지 않는다.
+function loadFor(type, dir, opts) {
   dir = resolveDir(dir);
+  opts = opts || {};
   const out = { always: readOne(dir, 'always') };
-  if (type === 'research' || type === 'brief' || type === 'ppt') out[type] = readOne(dir, type);
+  if (type === 'research' || type === 'brief' || type === 'ppt' || type === 'start') out[type] = readOne(dir, type);
+  else if (type === 'terrain') { out.terrain = readOne(dir, 'terrain'); out.researchTail = researchTail(readOne(dir, 'research')); }
+  else if (type === 'lens') out.lens = readOne(dir, LENSES[opts.lens] || LENSES[DEFAULT_LENS]);
   return out;
 }
 
@@ -38,4 +60,4 @@ function missing(dir) {
   }).map(k => path.join(dir, FILES[k]));
 }
 
-module.exports = { loadFor, missing, resolveDir, PromptError, FILES };
+module.exports = { loadFor, missing, resolveDir, researchTail, PromptError, FILES, LENSES, DEFAULT_LENS };

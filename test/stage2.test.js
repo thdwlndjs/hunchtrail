@@ -224,11 +224,13 @@ test('seed에서 /조사한 엔진이 단계를 parentRef로 이어서 내면 �
     { ref: 1, kind: 'hypothesis', parent: null, parentRef: 0, title: '수요가 있다', fields: { main: 'm' }, stance: null },
     { ref: 2, kind: 'question', parent: null, parentRef: 1, title: '출하량 조사', fields: { main: 'm' }, stance: null },
     ev(3, 2, '근거 A'), ev(4, 2, '근거 B'),
-    { ref: 5, kind: 'evidence', parent: 's', parentRef: null, title: '단계를 건너뜀', fields: {}, stance: 'supports' },
+    { ref: 5, kind: 'evidence', parent: null, parentRef: 0, title: '관점 바로 아래 근거', fields: {}, stance: 'supports' },     // 관점 아래에는 가설만
+    { ref: 6, kind: 'evidence', parent: 's', parentRef: null, title: '출발 관찰 바로 아래 근거', fields: { main: 'm' }, stance: 'supports' },   // 이제 가능 (/지형 결과)
   ] };
   const r = applyOps(T, it, ops, { agent: 'Test' });
-  assert.equal(r.applied, 5);
+  assert.equal(r.applied, 6);
   assert.equal(r.skipped, 1);
-  assert.match(it.rejected[0].why, /출발 관찰 아래에는 관점만 만들 수 있어요.*단계는 출발 관찰 → 관점 → 가설 → 검증 항목 → 근거/);
-  assert.equal(T.nodes.filter(n => n.kind === 'evidence').length, 2);
+  assert.match(it.rejected[0].why, /관점 아래에는 가설만 만들 수 있어요.*단계는 출발 관찰 → 관점 → 가설 → 검증 항목 → 근거/);
+  assert.equal(T.nodes.filter(n => n.kind === 'evidence').length, 3);
+  assert.equal(T.nodes.find(n => n.title === '출발 관찰 바로 아래 근거').parent, 's');
 });

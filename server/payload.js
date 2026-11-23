@@ -14,7 +14,10 @@
 const core = require('./core');
 const { KIND } = core;
 
-const TYPES = { research: { label: '/조사' }, brief: { label: '/정리' }, free: { label: '대화' }, ppt: { label: 'PPT로 받기' } };
+const TYPES = {
+  research: { label: '/조사' }, brief: { label: '/정리' }, free: { label: '대화' }, ppt: { label: 'PPT로 받기' },
+  start: { label: '출발 정리' }, terrain: { label: '/지형' }, lens: { label: '/다시보기' },
+};
 const MAX_LINES = 300;
 const MAX_VALUE = 700;
 
@@ -90,9 +93,11 @@ function buildPayload({ T, it, js, prompts: P, xlsxPath }) {
   const t = core.node(T, it.target);
   const parts = [P.always];
   if (P[it.type]) parts.push(P[it.type]);
+  if (it.type === 'terrain') parts.push(P.researchTail);               // /지형은 research.md의 4번(결과 형식)·5번(출처 검증)을 함께 쓴다
+  if (it.type === 'start') { const seed = core.node(T, 's'); parts.push('[직감] ' + (seed ? (seed.fields.main || seed.title) : '')); }
   if (it.withSummary) parts.push(trailSummary(T));
   if (js && js.length) parts.push('[지난 턴 이후 사람의 판단]\n' + js.map(j => '- ' + fmtJEngine(j)).join('\n'));
-  if ((it.type === 'research' || it.type === 'free') && t) parts.push(targetContext(T, t));
+  if (['research', 'free', 'start', 'terrain', 'lens'].includes(it.type) && t) parts.push(targetContext(T, t));
   if (it.type === 'brief') parts.push(briefTarget(T));
   if (it.type === 'ppt') parts.push(`[대상] 근거표·Brief 엑셀: ${xlsxPath}`);
   if (it.type !== 'ppt') parts.push(`[요청] ${it.text || TYPES[it.type].label}`);   // PPT는 ppt.md의 한 줄이 요청이다

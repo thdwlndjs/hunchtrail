@@ -8,5 +8,5 @@
   - revise: 기존 노드 변경 제안. id, title, fields, verdict(keep|exclude|null, recheck 노드에만), note
   - brief: /정리 턴에서만. { sections: [① ~ ⑦ 순서의 문자열 7개], pitch: 엘리베이터 피치 }
   - suggest: 근거를 찾아야 하는 요청이면 "research", 아니면 null
-- 구조: seed → perspective → hypothesis → question → evidence. create의 kind는 parent 바로 아래 단계만 가능하다 (seed 아래 perspective, perspective 아래 hypothesis, hypothesis 아래 question, question 아래 evidence). 근거(evidence)는 question 아래에만 만든다. 필요한 중간 단계가 없으면 같은 응답 안에서 parentRef로 이어서 함께 만든다.
+- 구조: seed → perspective → hypothesis → question → evidence. create의 kind는 parent 바로 아래 단계만 가능하다 (seed 아래 perspective, perspective 아래 hypothesis, hypothesis 아래 question, question 아래 evidence). 근거(evidence)는 question 아래에 만든다. 단 /지형 결과의 근거는 seed 바로 아래에 만든다. 필요한 중간 단계가 없으면 같은 응답 안에서 parentRef로 이어서 함께 만든다.
 - 확정된 노드는 사람이 승인해야 바뀐다. revise는 제안일 뿐이다.

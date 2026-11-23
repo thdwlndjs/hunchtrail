@@ -10,6 +10,9 @@
 
 const KIND = { seed: '출발 관찰', perspective: '관점', hypothesis: '가설', question: '검증 항목', evidence: '근거' };
 const CHILD = { seed: 'perspective', perspective: 'hypothesis', hypothesis: 'question', question: 'evidence' };
+// 한 노드 아래에 만들 수 있는 종류. CHILD는 사람이 "+ 직접 추가"로 만드는 기본 종류(첫 번째)다.
+// 출발 관찰 아래의 근거는 /지형 결과다. 가설·검증 항목 아래는 그대로다.
+const CHILDREN = { seed: ['perspective', 'evidence'], perspective: ['hypothesis'], hypothesis: ['question'], question: ['evidence'] };
 const SLOTS = {
   seed: ['main'],
   perspective: ['main', 'why'],
@@ -47,6 +50,8 @@ const mk = (id, kind, parent, title, fields, o) =>
 const node = (T, id) => T.nodes.find(n => n.id === id);
 const children = (T, id) => T.nodes.filter(n => n.parent === id);
 const isClaim = n => !!n && (n.kind === 'perspective' || n.kind === 'hypothesis');
+// 바뀌면 아래 확정 노드를 재확인으로 돌리는 노드. 가설을 고쳐도 출발 관찰 아래 근거는 가설의 하위가 아니라서 그대로다.
+const propagates = n => !!n && (n.kind === 'seed' || isClaim(n));
 const isPend = n => !!n && (n.status === 'draft' || !!n.rev);
 
 function order(T) {
@@ -118,7 +123,7 @@ function gapTargets(T, activeFor) {
       const q0 = g.text === '반박 미탐색' ? liveKids(T, n.id).find(q => q.kind === 'question') : null;
       ids.add(q0 ? q0.id : n.id);
     }
-    if (n.status === 'recheck' && alive(T, n) && !n.rev && n.parent) ids.add(n.parent);
+    if (n.status === 'recheck' && alive(T, n) && !n.rev && n.parent) ids.add(n.kind === 'evidence' && n.parent === 's' ? n.id : n.parent);
   });
   return [...ids].filter(id => {
     const n = node(T, id);
@@ -144,7 +149,7 @@ function propagate(T, fx, n) {
   }
   bump(T);
   if (k) fx.thread.push({ kind: 'prop', id: n.id, title: n.title, k });
-  else fx.toast = '주장을 고쳤어요. 아래에 확정된 항목은 없어요';
+  else if (n.kind !== 'seed') fx.toast = '주장을 고쳤어요. 아래에 확정된 항목은 없어요';
   return k;
 }
 
@@ -178,11 +183,11 @@ function applyRev(T, fx, n) {
   if (r.verdict === 'exclude') { n.status = 'excluded'; logJ(T, '제외', n, '에이전트 제외 후보 승인'); }
   else {
     if (n.status === 'recheck') n.status = 'accepted';
-    logJ(T, r.verdict === 'keep' ? '유지' : '수정안 승인', n);
+    logJ(T, r.verdict === 'keep' ? '유지' : (r.noteOnly ? '메모 확인' : '수정안 승인'), n);
   }
   n.prov = Object.assign({}, n.prov, { approvedAt: now() });
   bump(T);
-  if (n.status !== 'excluded' && isClaim(n) && (before.title !== n.title || before.main !== (n.fields.main || ''))) propagate(T, fx, n);
+  if (n.status !== 'excluded' && propagates(n) && (before.title !== n.title || before.main !== (n.fields.main || ''))) propagate(T, fx, n);
 }
 
 // 반환: 방금 승인해서 "취소"할 수 있는 노드 id (rev 승인이거나 quiet이면 null)
@@ -291,7 +296,9 @@ function edit(T, fx, id, patch) {
   if (changedT || changedF) {
     logJ(T, '수정', n, changedT ? `“${short(oldTitle, 14)}” → “${short(title, 14)}”` : '내용 수정');
     bump(T);
-    if (isClaim(n) && (changedT || oldMain !== (fields.main || ''))) propagate(T, fx, n);
+    if (propagates(n) && (changedT || oldMain !== (fields.main || ''))) propagate(T, fx, n);
+    // 사람이 출발 관찰을 고쳐 확정하면 출발부터 다시 정리할지 묻는다 (전파는 위에서 이미 했다)
+    if (n.kind === 'seed' && (changedT || oldMain !== (fields.main || ''))) fx.thread.push({ kind: 'restart', id: n.id, title: n.title });
   }
   return true;
 }
@@ -334,9 +341,12 @@ function agentWrite(T, id, patch, verdict, note, meta) {
     return true;
   }
   const base = n.rev || { title: n.title, fields: clone(n.fields) };
+  const nextFields = Object.assign({}, base.fields, fields);
+  const nextTitle = title || base.title;
   n.rev = {
-    title: title || base.title,
-    fields: Object.assign({}, base.fields, fields),
+    title: nextTitle,
+    fields: nextFields,
+    noteOnly: nextTitle === n.title && sameFields(n.kind, nextFields, n.fields),
     verdict: n.status === 'recheck' ? (verdict === 'keep' || verdict === 'exclude' ? verdict : base.verdict || null) : (base.verdict || null),
     note: cleanStr(note, LIMITS.field) || base.note || '',
     prov: { by: 'agent', agent: meta.agent, intent: meta.intent, at: now() },
@@ -352,11 +362,16 @@ function rows(T) {
     const q = node(T, n.parent);
     let h = q;
     while (h && h.kind !== 'hypothesis' && h.parent) h = node(T, h.parent);
-    const top = branchTop(T, n);
+    const direct = n.parent === 's';
+    const top = direct ? null : branchTop(T, n);
     const hy = h && h.kind === 'hypothesis' ? h : null;
+    const lk = (n.fields.link || '').trim();
+    const secN = NUMERALS.includes(lk[0] || '-') ? lk[0] : '';
+    const secDef = BRIEF_SECTIONS.find(x => x.n === secN);
     out.push({
       no: out.length + 1, id: n.id, hid: hy ? hy.id : null,
-      cat: top ? top.title : '', claim: hy ? hy.title : (q ? q.title : ''),
+      cat: direct ? (secDef ? `${secDef.n} ${secDef.label}` : '출발 관찰') : (top ? top.title : ''),
+      claim: hy ? hy.title : (direct ? `지형 · ${q ? q.title : ''}` : (q ? q.title : '')),
       ev: (n.stance === 'refutes' ? '[반박] ' : '') + (n.title || ''),
       num: n.fields.num || '', src: n.fields.source || '', link: n.fields.link || '', limit: n.fields.limit || '',
       st: n.status, stl: n.status === 'accepted' ? '✅ 확보' : '⚠️ 재확인',
@@ -384,6 +399,8 @@ function draftBrief(T) {
       const open = [gs.length ? '빈 곳: ' + gs.map(n => `${n.title || '제목 없음'} [${numOf(T, n)}] ${gapOf(T, n).text}`).join(' / ') : '', rc.length ? '재확인 필요: ' + rc.map(n => `${n.title} [${numOf(T, n)}]`).join(' / ') : ''].filter(Boolean).join('\n');
       return (acc5.length ? `확정 근거 ${acc5.length}건 기준의 시뮬레이션 판단이에요.` : '시장 근거 부족') + (open ? '\n미확인 사항\n' + open : '\n미확인 사항: 빈 곳과 재확인 항목이 없어요');
     }
+    const lg = R.filter(r => r.st === 'accepted' && r.sec === '⑦');
+    if (lg.length) return lg.map(r => `• ${r.ev}${r.num ? ' · ' + r.num : ''} (근거표 ${r.no}행)`).join('\n');
     return hs.length ? '(시뮬레이션) 추가 검증이 필요한 가설: ' + hs.map(h => `${h.title} [${numOf(T, h)}]`).join(' / ') : '확정된 가설이 아직 없어요.';
   });
   const pitch = `${sd ? (sd.fields.main || sd.title) : ''} — 확정된 관점 ${ps.length}개 · 가설 ${hs.length}개 · 근거 ${R.filter(r => r.st === 'accepted').length}건 기준. (시뮬레이션)`;
@@ -391,9 +408,9 @@ function draftBrief(T) {
 }
 
 module.exports = {
-  KIND, CHILD, SLOTS, FIELD_KEYS, BRIEF_SECTIONS, NUMERALS, STANCES, LIMITS,
+  KIND, CHILD, CHILDREN, SLOTS, FIELD_KEYS, BRIEF_SECTIONS, NUMERALS, STANCES, LIMITS,
   clone, now, uid, short, hhmm, mk,
-  node, children, isClaim, isPend, order, alive, liveKids, pending, evidenceUnder, sub, numOf, branchTop,
+  node, children, isClaim, propagates, isPend, order, alive, liveKids, pending, evidenceUnder, sub, numOf, branchTop,
   gapOf, counts, gapTargets,
   logJ, fmtJ, drainJudgments, bump, propagate, cleanStr, cleanFields,
   applyRev, approve, undoApprove, reject, keep, exclude, restoreNode, approveAll, rejectAll,
