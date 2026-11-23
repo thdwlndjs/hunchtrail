@@ -284,3 +284,11 @@ CLAUDE.md의 열린 질문 셋 중 "엔진이 trail.json을 직접 쓰게 할지
 - **Claude(Agent SDK):** `@anthropic-ai/claude-agent-sdk`(`server/engines/claude.js`). 로그인은 Claude Code의 로그인(구독)이나 `ANTHROPIC_API_KEY`를 SDK가 그대로 쓴다(hunchtrail은 키를 다루지 않는다). `settingSources: []`로 사용자 설정·개인 스킬·CLAUDE.md를 읽지 않는다. 구조화 출력은 `outputFormat: json_schema`(실제 모델에서 `OPS_SCHEMA`가 통과함). 읽기 턴의 도구는 `WebSearch·WebFetch·Read·Grep·Glob`뿐이고 Read·Grep·Glob은 `canUseTool`로 `.hunchtrail/` 안만 허용한다. PPT 턴은 `Write·Edit`를 `out/` 안에만 허용하고, `Bash`는 경로를 읽는 어림 규칙(`..`·`~`·밖의 절대 경로·삭제·설치·네트워크 거절)으로 거른다. Bash 규칙은 샌드박스가 아니다. 마지막 안전망은 턴 종료 상태 파일 검증이다.
 - **PPT 스킬:** SDK 격리 모드의 기본 스킬 목록에는 pptx 스킬이 없다. 개인·계정 스킬은 사람마다 달라서 쓰지 않는다. 대신 모델이 `python`으로 `.pptx`를 만든다(실제 호출에서 `python-pptx`로 만들어 냈다). `pip install`은 거절하므로 `python-pptx`가 미리 설치되어 있어야 한다.
 - **로그·진단:** 엔진과 주고받은 메시지를 `.hunchtrail/logs/engine-YYYY-MM-DD.log`에 남긴다(토큰·키·이메일은 가리고 긴 문자열은 앞부분만, 5MB 넘으면 돌리고 7일 지난 것은 지운다). 화면의 "진단 정보 복사"는 버전·엔진 상태·최근 요청과 오류·최근 로그를 모아 준다. 노드 제목이나 근거 같은 사업 내용은 넣지 않는다.
+
+---
+
+## 10. 에이전트 스킬로 띄우기
+
+- `skills/hunchtrail/`(SKILL.md + agents/openai.yaml)이 지금 폴더에서 `hunchtrail --detach --engine <부른 에이전트>`를 실행한다. 사용자가 직접 부를 때만: Claude Code `disable-model-invocation: true`(실제 모델이 Skill 도구로 부르려다 거절당하는 것을 확인), Codex `policy.allow_implicit_invocation: false`(`$hunchtrail`은 된다, 바이너리 문서 문자열로 확인), 헤르메스는 끄는 설정이 없어 설명문으로만 막는다.
+- 설치 위치(사용자 범위): Claude Code `~/.claude/skills/hunchtrail/`, Codex `~/.agents/skills/hunchtrail/`(`~/.codex/skills`도 읽는다, skills/list로 확인), 헤르메스 `~/.hermes/skills/hunchtrail/`(문서 기준, 미확인). `hunchtrail install-skill`이 복사한다.
+- 서버는 `.hunchtrail/server.json`(pid·port·url·engine)으로 떠 있음을 알린다. `--detach`는 이미 떠 있으면 재사용하고 엔진이 다르면 껐다 다시 띄운다. `--stop`은 `/api/shutdown`으로 정상 종료한다.

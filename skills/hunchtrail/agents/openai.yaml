@@ -1,0 +1,6 @@
+interface:
+  display_name: "HunchTrail"
+  short_description: "지금 폴더에서 HunchTrail 화면을 띄운다"
+
+policy:
+  allow_implicit_invocation: false

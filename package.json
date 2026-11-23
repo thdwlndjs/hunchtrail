@@ -17,7 +17,9 @@
     "bin",
     "server",
     "public",
-    "prompts"
+    "prompts",
+    "skills",
+    "README.md"
   ],
   "license": "UNLICENSED",
   "private": true,

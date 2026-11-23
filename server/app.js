@@ -41,6 +41,7 @@ class App extends EventEmitter {
     super();
     opts = opts || {};
     this.promptsDir = opts.promptsDir;
+    this.forceEngine = opts.forceEngine || null;
     this.dev = !!opts.dev;                               // mock 엔진은 개발용 실행(--dev)에서만 쓴다
     this.factories = Object.assign({}, FACTORIES, opts.factories || {});
     if (!this.dev) delete this.factories.mock;
@@ -64,6 +65,14 @@ class App extends EventEmitter {
     this.logger = createLogger(path.join(this.store.dir, 'logs'));
     // 고른 엔진이 지금 실행에서 쓸 수 없는 것(예: 개발용 mock)이면 다시 고르게 한다
     if (!this.session.engine || !this.factories[this.session.engine]) { this.session.engine = this.dev ? 'mock' : null; this.store.touch('session'); }
+    // --engine: 스킬을 부른 에이전트에 맞춰 엔진을 정한다. 저장된 엔진과 다르면 바꾸고 새 세션으로 시작한다
+    const fe = this.forceEngine;
+    if (fe && this.factories[fe] && this.session.engine !== fe) {
+      const prev = this.session.engine;
+      this.session.engine = fe; this.session.sessionId = null; this.session.fresh = this.T.nodes.length > 0;
+      if (prev && this.T.nodes.length) this.chat.thread.push({ kind: 'note', text: '연결 · ' + ENGINES[fe].label });
+      this.store.touch('session', 'chat');
+    }
     this.logger.log('app', 'start', { version: pkg.version, node: process.version, platform: process.platform, engine: this.session.engine, dev: this.dev });
     this.refreshHealth(this.session.engine ? [this.session.engine] : REAL_ENGINES.filter(id => this.factories[id]));
     return this;

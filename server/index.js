@@ -10,6 +10,7 @@ const path = require('path');
 const { App, ActionError } = require('./app');
 const { StoreError } = require('./store');
 const prompts = require('./prompts');
+const launcher = require('./launcher');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const MAX_BODY = 2 * 1024 * 1024;
@@ -98,6 +99,7 @@ async function start(opts) {
       if (method === 'POST' && p === '/api/session') return send(res, 200, done(app.newSession(await readBody(req))));
       if (method === 'POST' && p === '/api/engine/health') { await readBody(req); app.refreshHealth(app.session.engine ? [app.session.engine] : require('./app').REAL_ENGINES.filter(id => app.factories[id])); return send(res, 200, { ok: true }); }
       if (method === 'GET' && p === '/api/diagnostics') return send(res, 200, { ok: true, text: app.diagnostics() });
+      if (method === 'POST' && p === '/api/shutdown') { await readBody(req); send(res, 200, { ok: true }); setTimeout(() => { if (opts.onShutdown) opts.onShutdown(); }, 50); return; }
       if (method === 'POST' && p === '/api/project') return send(res, 200, done(app.startProject(await readBody(req))));
 
       if (method === 'GET' && p === '/api/export/xlsx') {
@@ -133,9 +135,13 @@ async function start(opts) {
   });
 
   const missing = prompts.missing(opts.promptsDir);
+  // 에이전트 스킬이 이 폴더의 서버가 떠 있는지 알 수 있게 잠금 파일을 둔다 (테스트처럼 끄고 싶으면 lock:false)
+  const dirForLock = app.store.root;
+  if (opts.lock !== false) { try { launcher.writeLock(dirForLock, { port, url: `http://127.0.0.1:${port}/`, engine: app.session.engine }); } catch (_) { /* 잠금 실패는 서버를 막지 않는다 */ } }
   return {
     app, server, port, url: `http://127.0.0.1:${port}/`, missingPrompts: missing,
     async close() {
+      if (opts.lock !== false) launcher.removeLock(dirForLock, process.pid);
       for (const c of clients) { try { c.end(); } catch (_) { /* 무시 */ } }
       clients.clear();
       await new Promise(r => server.close(r));
