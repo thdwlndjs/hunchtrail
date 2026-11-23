@@ -323,9 +323,9 @@ test('새로 시작·새 대화·엔진 전환', async () => {
     const it = await waitFor(async () => { const i = (await t.get('/api/state')).json.chat.intents.find(x => x.id === r2.json.id); return i && i.status === 'review' ? i : null; });
     assert.ok(it.payload.includes('[새 세션 · trail 요약]'));          // 새 세션 첫 턴에만
     const r3 = await t.post('/api/intents', { type: 'free', target: 's', text: '또' });
-    await waitFor(async () => (await t.get('/api/state')).json.chat.intents.find(x => x.id === r3.json.id).status !== 'running');
+    await waitFor(async () => (await t.get('/api/state')).json.chat.intents.find(x => x.id === r3.json.id).status !== 'running' && (await t.get('/api/state')).json.chat.intents.find(x => x.id === r3.json.id).status !== 'queued');
     assert.ok(!(await t.get('/api/state')).json.chat.intents.find(x => x.id === r3.json.id).payload.includes('trail 요약'));
-    assert.equal((await t.post('/api/session', { engine: 'codex' })).status, 400);   // 아직 연결 전
+    assert.equal((await t.post('/api/session', { engine: 'hermes' })).status, 400);  // 아직 연결 전
     assert.equal((await t.post('/api/session', { engine: '없음' })).status, 400);
   } finally { await t.srv.close(); }
 });

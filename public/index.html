@@ -742,7 +742,7 @@ function drawTable(){fillProps('t');
   R.forEach(r=>{const tr=el('tr','click');[r.no,r.cat,r.claim,r.ev,r.num,r.src,r.link,r.limit].forEach(v=>tr.append(el('td',null,String(v))));const st=el('td','st');st.append(el('span','tag '+(r.st==='accepted'?'ok':'am'),r.stl));tr.append(st);tr.addEventListener('click',()=>select(r.id));tb.append(tr)})}
 /* ---------- header ---------- */
 function renderHeader(){const c=connInfo();const sd=node('s');$('projName').textContent=sd?sd.title:'';$('projName').title=sd?sd.title:'';$('agentPillText').textContent=c.label;$('agentLed').className='led'+(running?' busy':'');
-  const q=intents.filter(i=>i.status==='queued').length;$('chatSub').textContent=running?'작업 중…':q?`대기 ${q}건 · ${c.via}`:`${c.agent} · 세션 ${session}`;
+  const q=intents.filter(i=>i.status==='queued').length;$('chatSub').textContent=running?'작업 중…':q?`대기 ${q}건 · ${c.via}`:`${c.agent} · 세션 ${session}`+((engineInfo.health&&!['ok','unknown'].includes(engineInfo.health.state))?' · '+engineInfo.health.text:'');
   const {g,r}=counts();$('cntText').textContent=`빈 곳 ${g} · 재확인 ${r}`}
 function renderMenu(){const m=$('agentMenu');m.replaceChildren();Object.entries(CONN).forEach(([k,c])=>{const b=el('button','mopt'+(k===conn?' on':''));b.type='button';b.append(el('i','led'));const t=el('span');t.append(el('b',null,c.label),el('small',null,c.desc));b.append(t);
   if(!(engineInfo.available||[]).includes(k)){b.disabled=true;b.title='아직 연결하지 않았어요';b.style.opacity='.5'}b.addEventListener('click',()=>{m.hidden=true;if(conn!==k){forceScroll=true;post('/api/session',{engine:k})}});m.append(b)});

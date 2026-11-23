@@ -33,7 +33,12 @@
 **엔진은 trail.json을 쓰지 않는다. 턴의 최종 응답으로 제안(ops)을 내고, 서버가 검증해서 trail.json에 쓴다.**
 trail.json을 쓰는 건 서버 하나뿐이다. 엔진은 trail.json을 읽기만 한다.
 
-trail.json이 서버 밖에서 바뀌면(변경 감지) 화면에 경고만 띄운다. 엔진은 쓰지 않고 Codex 샌드박스도 쓰기를 `out/`으로 묶으므로, 되돌리는 안전망은 만들지 않는다.
+**쓰기 제한은 샌드박스에 기대지 않는다.** Codex 0.169.0을 Windows(`elevated`)에서 `command/exec`로 시험해 보니 `readOnly`는 쓰기를 막지만, `workspaceWrite`는 `writableRoots`를 `out/` 하나로 줘도 `../trail.json` 쓰기가 성공했다. 그래서 두 겹으로 지킨다.
+
+1. **턴 종류별 모드.** `/조사`·`/정리`·자유 대화는 `readOnly`(쓰기가 막힌다). PPT 턴만 `workspaceWrite`(`.pptx`를 `out/`에 만들어야 한다).
+2. **모든 턴이 끝날 때 상태 파일 검증.** 서버가 마지막으로 쓴 `trail.json`·`chat.json`·`session.json` 내용과 디스크가 다르면, 엔진이 바꾼 것으로 보고 서버 메모리 상태로 다시 쓴다. 대화에 "엔진이 상태 파일을 바꿔서 되돌렸어요"를 남긴다. 어떤 엔진이든, 어떤 모드든 똑같이 한다.
+
+읽기는 `.hunchtrail/`로 묶을 수 없다(`readOnly`에서 프로젝트 밖 파일도 읽힌다). 읽기 제한은 프롬프트로만 둔다.
 
 ### 흐름
 
@@ -67,11 +72,11 @@ trail.json이 서버 밖에서 바뀌면(변경 감지) 화면에 경고만 띄�
 1. **원칙 3("사람이 확정한 것은 코드가 지킨다")을 가장 곧게 지킨다.** 엔진이 파일을 직접 쓰면 서버는 사후에 차이를 보고 되돌려야 한다. 되돌리기 전 잠깐 동안은 파일이 틀린 상태로 있다. 제안을 받아서 쓰면 틀린 상태가 아예 생기지 않는다.
 2. **사람의 조작과 엔진의 제안이 부딪치지 않는다.** 엔진이 조사하는 몇 분 동안 사람은 승인도 하고 수정도 한다. 엔진이 턴 시작 때 읽은 trail.json을 통째로 다시 쓰면, 그사이 사람이 한 판단이 지워진다. 서버가 ops를 **그 시점의 최신 상태에** 적용하면 이 문제가 없다. 예를 들어 엔진이 draft로 알고 고친 노드를 그사이 사람이 승인했다면, `agentWrite()`가 알아서 rev로 돌린다.
 3. **세 엔진이 같은 길을 쓴다.** Codex와 Claude Agent SDK는 출력 스키마를 지원한다. 헤르메스(ACP)는 지원이 불확실하다. "최종 응답의 JSON을 서버가 파싱·검증한다"로 정해두면, 스키마는 지원하는 엔진에서만 쓰는 보조 수단이 된다. 판정 로직은 어댑터마다 다시 만들 필요 없이 서버 한 곳에만 있다.
-4. **엔진의 쓰기 권한을 좁힐 수 있다.** CLAUDE.md는 엔진의 쓰기를 `.hunchtrail/` 안으로 제한한다. 엔진이 trail.json을 쓸 필요가 없으므로, 쓰기 범위를 산출물 폴더 `.hunchtrail/out/`으로 더 좁힌다. PPT는 거기에 만든다.
+4. **엔진의 쓰기 권한을 거의 없앨 수 있다.** 엔진이 trail.json을 쓸 필요가 없으므로 PPT 턴을 뺀 모든 턴을 읽기 전용으로 돌린다. PPT는 `.hunchtrail/out/`에 만든다.
 
 ### 버린 대안
 
-- **엔진이 trail.json을 직접 쓰고 서버가 차이를 되돌리는 방식.** 시안의 문구("trail.json에 썼어요")에 가장 가깝다. 하지만 위 1·2번 문제가 있다. 그리고 JSON 하나가 깨지면 프로젝트 전체가 깨진다. 안전망으로도 남기지 않는다.
+- **엔진이 trail.json을 직접 쓰고 서버가 차이를 되돌리는 방식.** 시안의 문구("trail.json에 썼어요")에 가장 가깝다. 하지만 위 1·2번 문제가 있다. 그리고 JSON 하나가 깨지면 프로젝트 전체가 깨진다. (이 대안은 "서버가 사후에 되돌린다"는 점에서 위의 턴 종료 검증과 다르다. 검증은 엔진이 쓰지 않는 것이 정상인 상태에서 어긴 경우만 잡는 마지막 안전망이다.)
 - **엔진이 MCP 도구(`propose_node` 등)로 제안하는 방식.** 턴 중간에 노드가 하나씩 나타나서 시안의 느낌에 더 가깝다. 하지만 엔진마다 MCP 등록 방법이 달라서 어댑터 셋이 다 커진다. 최소 동작 단계에서는 진행 로그("생각함")로 충분하다. 노드는 턴이 끝날 때 한 번에 나타난다.
 
 ### trail.json 모양
@@ -89,7 +94,7 @@ trail.json이 서버 밖에서 바뀌면(변경 감지) 화면에 경고만 띄�
 - `rev`: 서버가 쓸 때마다 1씩 올린다. 화면은 이 값으로 최신 여부를 판단한다.
 - `judgments`: 아직 엔진에 보내지 않은 사람의 판단이다. 서버를 껐다 켜도 남아 있어야 하므로 trail.json에 둔다. 보낸 뒤에는 비운다(`drainJudgments()`).
 - 쓰기는 임시 파일에 쓴 뒤 이름을 바꾸는 방식으로 원자적으로 한다. Windows에서는 다른 프로세스가 파일을 열고 있으면 이름 바꾸기가 `EPERM`으로 실패할 수 있다. 그래서 짧게 몇 번 재시도한다.
-- 변경 감지: 서버는 마지막으로 쓴 내용의 해시를 기억한다. 감지된 변경이 그 해시와 다르면 바깥에서 바꾼 것으로 보고 화면에 경고를 띄운다. 되돌리지는 않는다.
+- 변경 감지: 서버는 마지막으로 쓴 내용의 해시를 기억한다. 엔진 턴이 아닌 때 달라지면 바깥(사람이 손으로 고침)에서 바꾼 것으로 보고 화면에 경고만 띄운다. 엔진 턴이 끝났을 때 달라져 있으면 위의 "턴 종료 검증"이 서버 상태로 되돌린다.
 
 ---
 
@@ -109,7 +114,7 @@ CLAUDE.md의 네 단계(`세션 시작/재개 → 메시지 보내기 → 진행
 
 진행 이벤트는 `{ kind: 'think' | 'search' | 'tool' | 'text', text }` 하나로 통일한다. 화면은 이걸 "생각함" 로그(`it.steps`)에 그대로 붙인다.
 
-어댑터를 만들 때 서버가 **권한 판정 함수 하나**를 넘긴다. 엔진이 명령 실행이나 파일 변경 승인을 요청하면 어댑터는 이 함수에 묻기만 한다. 판정 규칙은 "읽기는 `.hunchtrail/` 안만, 쓰기는 `.hunchtrail/out/` 안만"이고, 서버 한 곳에만 있다.
+`send`는 `mode: 'read' | 'write'`를 받는다. 어댑터가 엔진의 샌드박스 설정으로 옮긴다(Codex는 `readOnly` / `workspaceWrite`). 어댑터를 만들 때 서버가 **권한 판정 함수 하나**(`canAccess(경로, 모드)`)를 넘긴다. 엔진이 승인을 요청하면 어댑터는 이 함수에 묻는다. 규칙은 서버 한 곳에만 있다: 쓰기는 `write` 모드 턴에서 `.hunchtrail/out/` 안만 허용하고, 그 밖의 승인 요청(명령·권한·도구·입력)은 모두 거절한다.
 
 ### 이유
 
@@ -129,7 +134,7 @@ CLAUDE.md의 네 단계(`세션 시작/재개 → 메시지 보내기 → 진행
 | 완료 | `turn/completed` | `session/prompt` 응답 | 결과 메시지 |
 | 권한 | 명령 실행·파일 변경 승인 요청 → 판정 함수 | `session/request_permission` → 판정 함수 | `canUseTool` → 판정 함수 |
 | `cancel` | `turn/interrupt` | `session/cancel` | 중단 신호 |
-| 작업 폴더 | `.hunchtrail/out/`, sandbox `workspace-write` → 쓰기가 out 안으로 묶인다 | 같은 폴더 | 같은 폴더 |
+| 작업 폴더·모드 | cwd `.hunchtrail/out/`. `read`는 `readOnly`, `write`(PPT)는 `workspaceWrite` + `writableRoots:[out]`. 단, 샌드박스는 쓰기를 `out/`으로 묶지 못했다(위 ① 참고) | 같은 폴더 | 같은 폴더 |
 
 - **Codex에서 먼저 확인할 것:** ① 메서드 이름과 파라미터. 버전마다 다르므로 설치된 버전에서 `codex app-server`의 스키마 생성 명령으로 뽑아서 대조한다. ② `turn/start`의 출력 스키마 지원 여부와 strict 규칙. ③ 웹 검색을 켜는 설정 키(CLAUDE.md의 열린 질문). ④ sandbox에서 네트워크(검색)와 쓰기 제한이 함께 되는지.
 - **헤르메스:** 자체 메모리와 스킬은 건드리지 않는다(CLAUDE.md). 출력 스키마가 없으면 JSON 블록 파싱으로 간다.
@@ -212,7 +217,9 @@ CLAUDE.md의 3단계 순서를 그대로 따른다. 각 단계에 "끝났다고 
 3. ops 파싱·검증·반영(①). 스키마를 어긴 응답은 반영하지 않는다. 대화에 "제안을 읽지 못했어요"와 원문 보기를 띄운다.
 4. 엔진 상태 표시: 설치 안 됨, 로그인 안 됨, 연결됨, 처리 중. 시안의 엔진 표시 자리에 띄운다.
 
-**완료 기준:** `/조사`를 보내면 실제 웹 출처가 붙은 근거가 draft로 들어온다. 확정 노드에 대한 제안은 rev로만 온다. 턴 중간에 사람이 승인한 노드를 엔진이 고쳐도 rev가 된다. 서버를 재시작해도 같은 Codex 스레드가 이어진다.
+**완료 기준:** `/조사`를 보내면 실제 웹 출처가 붙은 근거가 draft로 들어온다. 확정 노드에 대한 제안은 rev로만 온다. 턴 중간에 사람이 승인한 노드를 엔진이 고쳐도 rev가 된다. 서버를 재시작해도 같은 Codex 스레드가 이어진다. 엔진이 상태 파일을 바꾸면 턴이 끝날 때 되돌려진다.
+
+**진행 방식(B):** Codex 사용 한도가 풀리기 전(2026-12-07 이후)에는 가짜 JSON-RPC 서버(`test/fixtures/fake-codex.js`)로 어댑터를 만들고 시험한다. 실제 확인은 최소한만 한다: ① `OPS_SCHEMA`가 strict 모드를 통과하는가 ② `readOnly`에서 웹 검색과 출력 스키마를 같은 턴에 쓸 수 있는가 ③ 실제 주제로 `/조사` → `/정리` 한 번.
 
 ### 5-3. Codex로 실제 주제 한 바퀴
 
@@ -253,3 +260,17 @@ CLAUDE.md의 열린 질문 셋 중 "엔진이 trail.json을 직접 쓰게 할지
 - 받는 사람의 환경: Node 설치, Codex 로그인, 사내 보안 정책. 5-2의 엔진 상태 표시가 첫 진단 화면이 된다
 - Codex 웹 검색 설정 방법 (5-2에서 확인)
 - Codex 출력 스키마가 웹 검색과 같은 턴에서 함께 동작하는지. 안 되면 JSON 블록 파싱으로 간다. ①의 구조는 그대로다
+
+---
+
+## 8. Codex 0.169.0 확인 결과 (2026-11)
+
+- 실행: Windows에서는 `codex.cmd`가 아니라 `<npm>/node_modules/@openai/codex/bin/codex.js`를 `process.execPath`로 직접 띄운다(셸 없음). 통신은 줄바꿈 단위 JSON, `jsonrpc` 필드 없음.
+- 시작: `initialize`(`clientInfo{name,title,version}`) → `initialized` 알림. 응답에 `userAgent`, `codexHome`.
+- 스레드: `thread/start`(`cwd`, `sandbox`, `approvalPolicy`, `config`, `ephemeral`), `thread/resume`(`threadId`). 전역 `~/.codex/config.toml`이 `approval_policy=never` + `danger-full-access`여도 스레드 시작 때 덮어쓰면 응답에 그대로 반영된다.
+- 턴: `turn/start`(`threadId`, `input:[{type:'text',text,text_elements:[]}]`, `outputSchema`, `sandboxPolicy`, `effort`), `turn/interrupt`(`threadId`, `turnId`).
+- 알림: `turn/started`, `item/started·completed`(`agentMessage`·`webSearch`·`commandExecution`·`fileChange`·`reasoning`), `item/agentMessage/delta`, `error`, `turn/completed`(`status`: completed|interrupted|failed). 최종 답은 `phase=final_answer`인 `agentMessage`.
+- 승인 요청(서버→클라이언트): `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`, `item/tool/requestUserInput`, `mcpServer/elicitation/request`, `item/tool/call` 등. 거절 응답: 명령·파일 `{decision:'decline'}`, 권한 `{permissions:{fileSystem:null,network:null},scope:'turn'}`, 입력 `{answers:{}}`, 엘리시테이션 `{action:'decline'}`, 동적 도구 `{contentItems:[],success:false}`, 옛 방식(`applyPatchApproval`·`execCommandApproval`) `{decision:'denied'}`.
+- 실패: `turn/completed`의 `status:'failed'`와 `error.codexErrorInfo`(예: `usageLimitExceeded`).
+- 웹 검색: 설정 키 `web_search` = `disabled | cached | indexed | live`. 스레드 시작 때 `config:{web_search:'live'}`로 준다.
+- **아직 확인 못 한 것(한도 소진):** `OPS_SCHEMA` strict 통과, 웹 검색+출력 스키마 같은 턴, `config.web_search`가 실제로 켜지는지, 승인 요청의 실제 모양.

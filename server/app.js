@@ -14,6 +14,7 @@ const { buildXlsx } = require('./xlsx');
 const prompts = require('./prompts');
 const { OPS_SCHEMA, parseOps, applyOps } = require('./ops');
 const { createMock } = require('./engines/mock');
+const { createCodex } = require('./engines/codex');
 const { sampleNodes, sampleBrief, emptyBrief } = require('./sample');
 const { TYPES, buildPayload, trailSummary } = require('./payload');
 
@@ -25,7 +26,7 @@ const ENGINES = {
   hermes: { agent: 'Hermes', via: 'ACP', label: 'Hermes · ACP', desc: 'hermes acp로 세션을 이어 받아 턴을 실행합니다.' },
   claude: { agent: 'Claude Code', via: 'Agent SDK', label: 'Claude Code · Agent SDK', desc: 'Claude Agent SDK로 세션을 이어가며 턴을 실행합니다.' },
 };
-const FACTORIES = { mock: opts => createMock(opts) };
+const FACTORIES = { mock: opts => createMock(opts), codex: opts => createCodex(opts) };
 
 class ActionError extends Error {}
 
@@ -36,6 +37,9 @@ class App extends EventEmitter {
     this.promptsDir = opts.promptsDir;
     this.factories = Object.assign({}, FACTORIES, opts.factories || {});
     this.mockOpts = opts.mock || {};
+    this.codexOpts = opts.codex || {};
+    this.healthCheck = opts.healthCheck !== false;
+    this.health = { state: 'unknown', text: '' };
     this.store = new Store(opts.dir || process.cwd(), {
       defaultEngine: opts.engine || 'mock',
       retryMs: opts.retryMs,
@@ -51,6 +55,7 @@ class App extends EventEmitter {
   init() {
     this.store.init();
     if (!this.factories[this.store.session.engine]) { this.store.session.engine = 'mock'; this.store.touch('session'); }
+    this.refreshHealth();
     return this;
   }
 
@@ -69,7 +74,7 @@ class App extends EventEmitter {
     const s = this.session;
     return {
       id: s.engine, available: Object.keys(this.factories), session: s.n, sessionId: s.sessionId,
-      status: this.running ? 'busy' : 'ready', fresh: !!s.fresh,
+      status: this.running ? 'busy' : 'ready', fresh: !!s.fresh, health: this.health,
       table: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, { label: v.label, desc: v.desc, agent: v.agent, via: v.via }])),
     };
   }
@@ -266,9 +271,24 @@ class App extends EventEmitter {
     if (this.adapter) { try { await this.adapter.close(); } catch (_) { /* 정리 실패는 무시 */ } }
     const f = this.factories[id];
     if (!f) throw new Error(`${ENGINES[id] ? ENGINES[id].label : id} 연결은 아직 만들지 않았어요`);
-    this.adapter = f(Object.assign({ dir: this.store.dir, outDir: this.store.outDir, canAccess: (p, mode) => this.canAccess(p, mode) }, id === 'mock' ? this.mockOpts : {}));
+    this.adapter = f(Object.assign({ dir: this.store.dir, outDir: this.store.outDir, canAccess: (p, mode) => this.canAccess(p, mode) }, id === 'mock' ? this.mockOpts : id === 'codex' ? this.codexOpts : {}));
     this.adapterId = id;
     return this.adapter;
+  }
+
+  // 엔진 상태(설치·로그인·한도). mock은 늘 연결됨이다. 시작할 때와 엔진을 바꿀 때, 한도 오류가 났을 때 갱신한다.
+  async refreshHealth() {
+    if (this.healthCheck === false) return;
+    const id = this.session.engine;
+    if (id === 'mock') { this.health = { state: 'ok', text: '개발용' }; return; }
+    this.health = { state: 'checking', text: '확인하는 중…' };
+    this._emitEngine();
+    try {
+      const ad = await this._adapter();
+      const h = ad.health ? await ad.health() : { state: 'ok', text: '연결됨' };
+      if (this.session.engine === id) this.health = h;
+    } catch (e) { this.health = { state: 'error', text: e.message }; }
+    this._emitEngine();
   }
 
   // 엔진이 파일 접근을 물으면 어댑터가 이 함수에 묻는다: 읽기는 .hunchtrail/ 안, 쓰기는 .hunchtrail/out/ 안만
@@ -284,6 +304,7 @@ class App extends EventEmitter {
     this.running = it;
     it.status = 'running'; it.agent = eng.agent; it.via = eng.via; it.steps = []; it.results = []; it.revs = []; it.out = it.out || {};
     this.store.touch('chat'); this._emitChat(); this._emitEngine();
+    this.store.quiet = true;
     const started = Date.now();
     let delivered = false;
     const onEvent = ev => {
@@ -294,24 +315,25 @@ class App extends EventEmitter {
     };
     try {
       const P = prompts.loadFor(it.type, this.promptsDir);
+      const ad = await this._adapter();
+      const o = await ad.open(s.sessionId ? { resumeId: s.sessionId } : {});
+      if (s.sessionId && !o.resumed) {                // 이전 스레드를 이어받지 못해 새로 열렸다: 첫 턴처럼 trail 요약을 넣는다
+        it.withSummary = true;
+        it.steps.push('이전 세션을 이어받지 못해 새로 시작했어요');
+        it.sum = it.sum.includes('trail 요약') ? it.sum : it.sum + ' + trail 요약';
+      }
+      if (o.sessionId !== s.sessionId) { s.sessionId = o.sessionId; this.store.touch('session'); }
       let xlsxPath = null;
       if (it.type === 'ppt') xlsxPath = this.writeOutXlsx();
       it.payload = buildPayload({ T: this.T, it, js: it.js || [], prompts: P, xlsxPath });
       this._emitChat();
       await this.store.flush();                       // 엔진이 읽을 trail.json을 최신으로
-      const ad = await this._adapter();
-      if (!s.sessionId) {
-        const o = await ad.open({});
-        s.sessionId = o.sessionId; this.store.touch('session');
-      } else {
-        const o = await ad.open({ resumeId: s.sessionId });
-        if (o.sessionId !== s.sessionId) { s.sessionId = o.sessionId; this.store.touch('session'); }
-      }
       it.steps.push(`전송 · ${eng.via} · 세션 ${s.n} · ${it.sum}`);
       this._emitChat();
       delivered = true;
       const res = await ad.send(s.sessionId, {
         text: it.payload, schema: ad.capabilities && ad.capabilities.schema ? OPS_SCHEMA : null,
+        mode: it.type === 'ppt' ? 'write' : 'read',      // PPT 턴만 out/에 쓴다. 나머지는 읽기 전용
         meta: { type: it.type, targetId: it.target, request: it.text },
       }, onEvent);
       if (!this.chat.intents.includes(it)) return;    // 그사이 프로젝트가 새로 시작됐다
@@ -320,7 +342,7 @@ class App extends EventEmitter {
         this.T.judgments = (it.js || []).concat(this.T.judgments);
         this._emitTrail();
       } else if (res.status !== 'completed') {
-        throw new Error(res.error || '엔진이 턴을 끝내지 못했어요');
+        const err = new Error(res.error || '엔진이 턴을 끝내지 못했어요'); err.code = res.code; throw err;
       } else {
         this._finish(it, res, eng, started);
       }
@@ -329,14 +351,37 @@ class App extends EventEmitter {
         // 엔진에 전달되지 못한 판단은 되돌려 놓는다 (다음 요청에 다시 실린다)
         if (!delivered) this.T.judgments = (it.js || []).concat(this.T.judgments);
         this._mutate(() => { it.status = 'failed'; it.error = e.message || String(e); it.steps.push('실패: ' + it.error); });
+        if (e.code === 'usageLimitExceeded') { this.health = { state: 'limit', text: '사용 한도 소진' }; this._emitEngine(); }
+        else if (e.code === 'not-installed') { this.health = { state: 'not-installed', text: '설치 안 됨 (codex를 찾지 못했어요)' }; this._emitEngine(); }
       }
     } finally {
+      await this.guardState(it);
       this.running = null;
       it.progress = 1;
       this.store.touch('chat', 'trail', 'session');
       this._emitChat(); this._emitEngine();
       this.pump();
     }
+  }
+
+  // 모든 턴이 끝날 때마다: .hunchtrail/ 상태 파일을 엔진이 바꿨으면 서버 메모리 상태로 덮어쓴다.
+  // 샌드박스가 쓰기를 막아 주는지는 환경마다 다르다 (Windows workspaceWrite는 out/ 밖도 쓸 수 있었다). 그래서 샌드박스에 기대지 않는다.
+  async guardState(it) {
+    try {
+      // 서버가 쓰기를 모두 마친 뒤에, 디스크가 서버가 마지막으로 쓴 내용과 같은지 본다. (먼저 flush하면 엔진이 바꾼 파일을 조용히 덮어써서 알릴 수 없다)
+      await this.store.idle();
+      const bad = [...new Set([...this.store.verify(), ...this.store.tampered])];
+      this.store.tampered.clear();
+      if (bad.length) {
+        await this.store.restore(bad);
+        const names = bad.map(k => k + '.json').join(', ');
+        it.steps.push('엔진이 바꾼 상태 파일을 서버 상태로 되돌렸어요: ' + names);
+        this.chat.thread.push({ kind: 'note', text: `⚠ 엔진이 .hunchtrail/ 상태 파일(${names})을 바꿔서 서버 상태로 되돌렸어요` });
+        this.store.touch('chat');
+        this.emit('warn', { text: `엔진이 상태 파일(${names})을 바꿔서 서버 상태로 되돌렸어요.` });
+      }
+    } catch (e) { console.error('[hunchtrail] 상태 파일 검증 실패:', e.message); }
+    finally { this.store.quiet = false; }
   }
 
   _finish(it, res, eng, started) {
@@ -383,6 +428,7 @@ class App extends EventEmitter {
       if (this.running) throw new ActionError('진행 중인 요청이 끝난 뒤에 바꿀 수 있어요');
       s.engine = eid; s.sessionId = null; s.fresh = true;
       this.chat.thread.push({ kind: 'note', text: '연결 · ' + ENGINES[eid].label });
+      this.refreshHealth();
     } else {
       s.n++; s.sessionId = null; s.fresh = true;
       const a = this.T.nodes.filter(n => n.status === 'accepted' && core.alive(this.T, n)).length;

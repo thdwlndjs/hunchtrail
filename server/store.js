@@ -33,6 +33,9 @@ class Store {
     this._dirty = new Set();
     this._chain = Promise.resolve();
     this._scheduled = false;
+    this._raw = {};              // 마지막으로 읽거나 쓴 파일 내용. 턴이 끝난 뒤 엔진이 바꿨는지 비교한다
+    this.quiet = false;
+    this.tampered = new Set();   // 엔진 턴 중에 서버가 쓰려는 순간 이미 달라져 있던 파일 (쓰기가 덮어쓰기 전에 잡는다)          // 엔진 턴이 도는 동안에는 바깥 변경 경고를 내지 않는다 (턴 뒤 verify가 맡는다)
     this._written = [];          // 최근에 우리가 쓴 trail.json 내용의 해시
     this._watcher = null;
     this._extT = null;
@@ -75,6 +78,7 @@ class Store {
     let raw;
     try { raw = fs.readFileSync(this.file[key], 'utf8'); }
     catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    this._raw[key] = raw;
     try { return JSON.parse(raw.replace(/^﻿/, '')); }
     catch (e) {
       // 깨진 파일은 덮어쓰지 않는다. 사람이 고치거나 옮기게 한다.
@@ -100,10 +104,28 @@ class Store {
     return this._chain;
   }
 
+  // 진행 중이거나 예약된 쓰기가 모두 끝날 때까지 기다린다 (새 쓰기를 시작하지는 않는다)
+  async idle() {
+    for (let i = 0; i < 200 && (this._scheduled || this._flushing); i++) {
+      await this._chain;
+      await new Promise(r => setImmediate(r));
+    }
+  }
+
   async _flush() {
+    this._flushing = true;
+    try { await this._flushInner(); } finally { this._flushing = false; }
+  }
+
+  async _flushInner() {
     const keys = [...this._dirty];
     this._dirty.clear();
     for (const k of keys) {
+      if (this.quiet && this._raw[k] != null) {
+        let cur = null;
+        try { cur = fs.readFileSync(this.file[k], 'utf8'); } catch (_) { /* 없어졌다 */ }
+        if (cur !== this._raw[k]) this.tampered.add(k);
+      }
       let obj;
       if (k === 'trail') obj = { version: 1, rev: this.rev, nodes: this.T.nodes, brief: this.T.brief, judgments: this.T.judgments, mut: this.T.mut };
       else if (k === 'chat') obj = this.chat;
@@ -111,6 +133,7 @@ class Store {
       const data = JSON.stringify(obj, null, 2);
       if (k === 'trail') { this._written.push(sha(data)); if (this._written.length > 12) this._written.shift(); }
       await this._atomicWrite(this.file[k], data);
+      this._raw[k] = data;
     }
   }
 
@@ -139,7 +162,26 @@ class Store {
     } catch (_) { /* 감시를 못 해도 서버는 동작한다 */ }
   }
 
+  // 서버가 마지막으로 쓴(읽은) 내용과 디스크가 다른 상태 파일 목록. 엔진이 읽기 전용 약속을 어겼는지 보는 용도다.
+  verify() {
+    const bad = [];
+    for (const k of Object.keys(this.file)) {
+      if (this._raw[k] == null) continue;
+      let cur = null;
+      try { cur = fs.readFileSync(this.file[k], 'utf8'); } catch (_) { /* 없어졌다 */ }
+      if (cur !== this._raw[k]) bad.push(k);
+    }
+    return bad;
+  }
+
+  // 메모리 상태로 다시 쓴다 (rev는 올리지 않는다)
+  async restore(keys) {
+    for (const k of keys) this._dirty.add(k);
+    await this.flush();
+  }
+
   _checkExternal() {
+    if (this.quiet) return;
     if (this._dirty.has('trail')) return;           // 우리 쓰기가 아직 안 끝났다
     let raw;
     try { raw = fs.readFileSync(this.file.trail, 'utf8'); } catch (_) { return; }
