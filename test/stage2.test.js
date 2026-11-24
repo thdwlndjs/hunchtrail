@@ -97,8 +97,9 @@ test('어긋난 제안만 버리고 나머지는 반영한다. 버린 것은 이
   assert.deepEqual(T.nodes.filter(n => n.status === 'draft').map(n => n.title).sort(), ['좋은 검증', '좋은 근거']);
   assert.equal(T.nodes.find(n => n.id === 'h3').rev.title, '바뀐 제목');
   assert.equal(T.nodes.find(n => n.id === 'h3').title, '상시 점검 서비스에 지불 의사가 있다');
-  assert.equal(r.skipped, 10);   // 새 노드 5 + 수정 3 + brief 1 + suggest 1
-  assert.equal(it.rejected.reduce((s, x) => s + x.n, 0), 10);
+  assert.equal(r.skipped, 9);    // 새 노드 5 + 수정 3 + brief 1 (suggest는 조용히 무시)
+  assert.equal(it.rejected.reduce((s, x) => s + x.n, 0), 9);
+  assert.ok(!it.rejected.some(x => x.what === 'suggest'));
   const why = it.rejected.map(x => x.what + ' ' + x.why).join('\n');
   assert.match(why, /종류 틀림.*가설 아래에는 검증 항목만/);
   assert.match(why, /실패한 제안 아래.*들어가지 못했어요/);
@@ -107,7 +108,7 @@ test('어긋난 제안만 버리고 나머지는 반영한다. 버린 것은 이
   assert.match(why, /없는 노드/);
   assert.match(why, /바뀌는 내용이 없어요/);
   assert.match(why, /Brief는 \/정리 요청에서만/);
-  assert.match(why, /자유 대화에서만/);
+  assert.doesNotMatch(why, /자유 대화에서만|suggest/);
   assert.equal(T.brief.title, undefined);              // 거절된 brief는 반영되지 않았다
   assert.equal(it.out.kind, undefined);
 });
@@ -232,12 +233,12 @@ test('seed에서 /조사한 엔진이 단계를 parentRef로 이어서 내면 �
     { ref: 2, kind: 'question', parent: null, parentRef: 1, title: '출하량 조사', fields: { main: 'm' } },
     ev(3, 2, '근거 A'), ev(4, 2, '근거 B'),
     { ref: 5, kind: 'evidence', parent: null, parentRef: 0, title: '관점 바로 아래 근거', fields: { stance: 'supports' } },     // 관점 아래에는 가설만
-    { ref: 6, kind: 'evidence', parent: 's', parentRef: null, title: '출발 관찰 바로 아래 근거', fields: { main: 'm', stance: 'supports' } },   // 이제 가능 (/지형 결과)
+    { ref: 6, kind: 'evidence', parent: 's', parentRef: null, title: '출발 관찰 바로 아래 근거', fields: { main: 'm', stance: 'supports' } },   // 지형 근거는 갈래 아래라서 버린다
   ] };
   const r = applyOps(T, it, ops, { agent: 'Test' });
-  assert.equal(r.applied, 6);
-  assert.equal(r.skipped, 1);
+  assert.equal(r.applied, 5);
+  assert.equal(r.skipped, 2);
   assert.match(it.rejected[0].why, /관점 아래에는 가설만 만들 수 있어요.*단계는 출발 관찰 → 관점 → 가설 → 검증 항목 → 근거/);
-  assert.equal(T.nodes.filter(n => n.kind === 'evidence').length, 3);
-  assert.equal(T.nodes.find(n => n.title === '출발 관찰 바로 아래 근거').parent, 's');
+  assert.match(it.rejected[1].why, /출발 관찰 아래에는 관점만 만들 수 있어요/);
+  assert.equal(T.nodes.filter(n => n.kind === 'evidence').length, 2);
 });

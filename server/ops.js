@@ -179,11 +179,11 @@ function applyOps(T, it, ops, meta) {
     if (!core.alive(T, p)) { fail('제외된 항목 아래라서 붙일 수 없어요'); continue; }
     const allowed = CHILDREN[p.kind] || [];
     if (!allowed.includes(c.kind)) {
-      fail(allowed.length ? `${core.KIND[p.kind]} 아래에는 ${allowed.map(k => core.KIND[k]).join('·')}만 만들 수 있어요 (받은 종류: ${c.kind}). 단계는 출발 관찰 → 관점 → 가설 → 검증 항목 → 근거예요 (지형 근거는 출발 관찰 바로 아래)` : `${core.KIND[p.kind]} 아래에는 하위 항목을 만들 수 없어요`);
+      fail(allowed.length ? `${core.KIND[p.kind]} 아래에는 ${allowed.map(k => core.KIND[k]).join('·')}만 만들 수 있어요 (받은 종류: ${c.kind}). 단계는 출발 관찰 → 관점 → 가설 → 검증 항목 → 근거예요 (지형 근거는 갈래 아래)` : `${core.KIND[p.kind]} 아래에는 하위 항목을 만들 수 없어요`);
       continue;
     }
     if (it.type === 'start' && c.kind !== 'perspective' && c.kind !== 'hypothesis') { fail('출발 정리는 관점과 가설만 받아요'); continue; }
-    if (it.type === 'terrain' && !(c.kind === 'evidence' && p.id === 's')) { fail('지형 결과는 출발 관찰 바로 아래 근거만 받아요'); continue; }
+    if (it.type === 'terrain' && !(c.kind === 'evidence' && p.kind === 'track')) { fail('지형 결과는 갈래(LA 시장 · LB LG 동향 · LC LG 특허) 아래 근거만 받아요'); continue; }
     const id = core.uid(c.kind[0]);
     const extra = { origin: 'agent', status: 'draft', prov: { by: 'agent', agent: meta.agent, intent: it.id, at: core.now() } };
     const fields = core.cleanFields(c.kind, c.fields);
@@ -247,8 +247,8 @@ function applyOps(T, it, ops, meta) {
     }
   }
   if (it.type === 'start' || it.type === 'terrain' || it.type === 'lens') it.out = Object.assign({ kind: it.type }, it.type === 'lens' ? { lens: it.lens || 'reality' } : {});
-  if (ops.suggest != null && it.type !== 'free') reject('suggest', '"/조사로 찾을까요?" 안내는 자유 대화에서만 받아요');
-  else if (it.type === 'free') {
+  // suggest는 자유 대화에서만 쓴다. 다른 턴에 와도 조용히 무시하고, "넣지 못했어요"에 세지 않는다.
+  if (it.type === 'free') {
     if (ops.suggest === 'research') it.out = { kind: 'suggest' };
     else if (it.revs.length) it.out = { kind: 'rev' };
   }

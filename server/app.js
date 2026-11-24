@@ -167,6 +167,7 @@ class App extends EventEmitter {
       case 'exclude': {
         const n = need();
         if (n.id === 's') throw new ActionError('출발 관찰은 제외할 수 없어요');
+        if (core.isStruct(n)) throw new ActionError('지형과 갈래는 자리라서 제외할 수 없어요');
         return this._mutate(() => { core.exclude(T, id); return { toast: '제외했어요. Brief와 근거표에서 빠집니다' }; });
       }
       case 'restore': need(); return this._mutate(() => { core.restoreNode(T, id); });
@@ -181,6 +182,7 @@ class App extends EventEmitter {
       case 'remove': {
         const n = need();
         if (n.id === 's') throw new ActionError('출발 관찰은 삭제할 수 없어요');
+        if (core.isStruct(n)) throw new ActionError('지형과 갈래는 자리라서 삭제할 수 없어요');
         return this._mutate(() => ({ parent: core.removeNode(T, id) }));
       }
       case 'edit': {
@@ -249,6 +251,7 @@ class App extends EventEmitter {
         const d = this.activeFor(t.id);
         if (d && d.type === type) throw new ActionError('같은 요청이 이미 진행 중이에요');
       }
+      if (type === 'terrain') core.ensureLandscape(T);      // 결과를 받을 지형·갈래 자리를 먼저 만든다 (엔진이 갈래 id를 보고 붙인다)
     }
     const js = opt.js !== undefined ? opt.js : core.drainJudgments(T);
     const s = this.session;

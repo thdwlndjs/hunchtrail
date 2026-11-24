@@ -44,13 +44,14 @@
 
 ```
 node: { id, kind, parent, title, fields, status, rev?, prov }
-kind:   seed | perspective | hypothesis | question | evidence
+kind:   seed | perspective | hypothesis | question | evidence | landscape | track
 status: draft(승인 대기) | accepted(확정) | recheck(재확인 필요) | excluded(제외)
 rev:    { title, fields, verdict: keep|exclude|null, note, prov }   // 기존 노드에 대한 엔진의 제안
 ```
 
 - 주장 = perspective, hypothesis / 근거 = question, evidence
-- 단계: seed → perspective → hypothesis → question → evidence. 근거(evidence)는 검증 항목 아래에 붙고, `/지형` 결과의 근거는 출발 관찰(seed) 바로 아래에 붙는다. 출발 관찰 아래 근거는 가설을 고쳐도 재확인으로 바뀌지 않는다(가설의 하위가 아니다). 출발 관찰을 고치면 아래 전부가 전파 대상이다.
+- 단계: seed → perspective → hypothesis → question → evidence. 근거(evidence)는 검증 항목 아래에 붙는다.
+- 지형: seed → 지형(landscape, id `L`) → 갈래(track) 세 개(`LA` 시장 · `LB` LG 동향 · `LC` LG 특허) → 근거. `/지형` 결과의 근거는 갈래 아래에 붙는다. 지형과 갈래는 서버 코드가 `/지형` 요청 때 만드는 자리라서 늘 확정이고, 판단 기록에 남지 않으며, 고치거나 지우거나 제외할 수 없다. 엔진은 만들지 않는다. 지형 아래 근거는 가설을 고쳐도 재확인으로 바뀌지 않는다(가설의 하위가 아니다). 출발 관찰을 고치면 아래 전부(구조 노드 제외)가 전파 대상이다. 예전 파일의 출발 관찰 바로 아래 근거는 읽을 때 갈래로 옮긴다(link 표시 ③·④는 시장, ⑦은 LG 동향).
 - 근거 노드의 필드: 근거 내용(main), 수치(num), 출처·연도(source), 연결(link), 한계(limit), 지지/반박(stance). **stance도 `fields.stance` 한 곳에만 둔다** (예전 파일의 노드 최상위 `stance`는 읽을 때 `fields.stance`로 옮기고, 둘 다 있으면 `fields.stance`가 이긴다)
 - 같은 출처가 여러 주장을 받치면 노드를 공유하지 않고 주장마다 따로 만든다. 주장마다 연결과 한계가 다르기 때문이다.
 
@@ -75,6 +76,7 @@ rev:    { title, fields, verdict: keep|exclude|null, note, prov }   // 기존 �
 | `prompts/brief.md` | `/정리` | 1세션 3턴(엘리베이터 피치), `docs/sources/3-special-care-handoff-session.md` 6절(금지 주장) |
 | `prompts/ppt.md` | PPT로 받기 | `docs/sources/2-evidence-slides-verification-session.md` 첫 요청 문장 |
 | `prompts/start.md` | 출발 정리: 직감을 넣어 프로젝트가 시작되면 첫 턴에 자동으로, 출발 관찰을 고쳐 "다시 정리"할 때, "관점 넓히기" 버튼(요청은 "3번과 4번만 해줘. 기존 관점과 겹치지 않게") | 직감을 "누구 × 불편"의 관점과 가설로 정리 (`[직감]`에 입력 문장) |
+| `prompts/free.md` | 자유 대화 턴에만 ("근거를 찾아야 하는 요청이면 suggest를 채운다"). 다른 턴에 suggest가 와도 조용히 무시한다 | 서버가 `always.md` 뒤에 붙인다 |
 | `prompts/retry.md` | 엔진 응답을 읽지 못해 한 번만 다시 요청할 때 (`{종류}` JSON 문법 오류·스키마 위반, `{오류}` 오류 메시지) | 서버가 채워 보낸다 |
 | `prompts/terrain.md` | `/지형` (`research.md`의 4번 결과 형식·5번 출처 검증을 함께 붙인다) | 영역에 이미 있는 것: 시장·LG 동향·LG 특허 |
 | `prompts/lens-reality.md` · `lens-jobs.md` · `lens-musk.md` | `/다시보기` (렌즈 칩 현실점검·잡스·머스크 중 하나. 안 고르면 현실점검. 근거 규칙은 붙이지 않는다) | 다른 눈으로 다시 보기 |
@@ -96,7 +98,7 @@ rev:    { title, fields, verdict: keep|exclude|null, note, prov }   // 기존 �
 
 | 명령 | 하는 일 |
 |---|---|
-| `/지형` | 출발 관찰 아래에 영역의 지형(이미 있는 시장·LG 동향·LG 특허)을 근거로 붙인다. 결과의 부모는 항상 출발 관찰. link 맨 앞 표시는 ③·④·⑦ |
+| `/지형` | 출발 관찰 아래 지형의 세 갈래(이미 있는 시장·LG 동향·LG 특허)에 근거를 붙인다. 결과의 부모는 항상 갈래. link 맨 앞 표시는 ③·④·⑦ |
 | `/다시보기` | 렌즈 칩 [현실점검] [잡스] [머스크] 중 하나로 선택한 노드를 다시 본다. 대안 관점·가설은 새 노드(승인 대기), 대상의 약점은 대상에 단 메모(내용 변경 없이 note만 있는 수정안) |
 | `/조사` | 선택한 주장의 근거를 찾는다 |
 | `/정리` | Brief ①~⑦과 근거표를 만든다 |

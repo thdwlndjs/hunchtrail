@@ -135,12 +135,12 @@ function startOps(T, meta) {
   return ops;
 }
 function terrainOps(T) {
-  const have = core.children(T, 's').filter(c => c.kind === 'evidence').length;
-  const mk = (i, sec, title, extra) => ({ ref: i, kind: 'evidence', parent: 's', parentRef: null, title, fields: Object.assign({ stance: 'supports', main: '(시뮬레이션) 지형 조사 결과', source: '시뮬레이션 출처(실제 조사 아님) · 2025', link: sec + ' (시뮬레이션) 이 영역에 이미 있는 것', limit: '(시뮬레이션) 확인 범위 한정' }, extra || {}) });
+  const have = ['LA', 'LB', 'LC'].reduce((a, id) => a + core.children(T, id).filter(c => c.kind === 'evidence').length, 0);
+  const mk = (i, sec, title, extra, parent) => ({ ref: i, kind: 'evidence', parent: parent || 'LA', parentRef: null, title, fields: Object.assign({ stance: 'supports', main: '(시뮬레이션) 지형 조사 결과', source: '시뮬레이션 출처(실제 조사 아님) · 2025', link: sec + ' (시뮬레이션) 이 영역에 이미 있는 것', limit: '(시뮬레이션) 확인 범위 한정' }, extra || {}) });
   return { reply: 'A 이미 존재하는 시장, B LG 동향, C 특허·초기 신호를 봤어요. (시뮬레이션)', create: [
     mk(0, '③', `지형 ${have + 1}: 유사 제품·서비스와 대체재`, { num: '(시뮬레이션) 출시 2023' }),
     mk(1, '④', `지형 ${have + 2}: 경쟁사 규모`, { num: '(시뮬레이션) 매출 N억' }),
-    mk(2, '⑦', `지형 ${have + 3}: LG전자 동향과 공개 특허`, { num: '(시뮬레이션) 출원 3건' }),
+    mk(2, '⑦', `지형 ${have + 3}: LG전자 동향과 공개 특허`, { num: '(시뮬레이션) 출원 3건' }, 'LB'),
   ], revise: [], brief: null, suggest: null };
 }
 function lensOps(T, meta) {

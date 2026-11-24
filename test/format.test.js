@@ -319,3 +319,40 @@ test('실패 상태는 대화 데이터·진단 정보·후속 요청에 그대�
     assert.equal((await t.post('/api/intents', { type: 'research', target: 'h1' })).status, 200);   // 실패는 다음 요청을 막지 않는다
   } finally { await t.srv.close(); }
 });
+
+/* ---------- suggest는 자유 대화에서만 ---------- */
+
+test('suggest 안내 문장은 always.md가 아니라 free.md에 있고, 자유 대화 payload에만 붙는다', async () => {
+  const real = n => fs.readFileSync(path.join(__dirname, '..', 'prompts', n), 'utf8');
+  assert.ok(!/suggest/.test(real('always.md')));
+  assert.match(real('free.md'), /suggest: 근거를 찾아야 하는 요청이면/);
+  const sends = [];
+  const t = await boot(undefined, { promptsDir: undefined, factories: { mock: scripted([{ reply: '네', create: [], revise: [], brief: null, suggest: null }], true, sends) } });
+  try {
+    const mark = '근거를 찾아야 하는 요청이면';
+    for (const body of [{ type: 'free', target: 's', text: '안녕' }, { type: 'research', target: 'h1' }, { type: 'terrain', target: 's' }, { type: 'lens', target: 'h1' }]) {
+      const r = await t.post('/api/intents', body);
+      const it = await settled(t, r.json.id);
+      assert.notEqual(it.status, 'failed', body.type + ' ' + it.error);
+      assert.equal(it.payload.includes(mark), body.type === 'free', body.type);
+      await t.post('/api/actions', { type: 'approveAll' });
+    }
+  } finally { await t.srv.close(); }
+});
+
+test('자유 대화가 아닌 턴에 suggest가 와도 조용히 무시하고 "넣지 못했어요"에 세지 않는다. 자유 대화에서는 그대로 쓴다', async () => {
+  const ev = { ref: 0, kind: 'evidence', parent: 'LA', parentRef: null, title: '지형 근거', fields: { main: 'm', stance: 'supports' } };
+  for (const [type, target, expectOut] of [['terrain', 's', undefined], ['research', 'q2', undefined], ['free', 's', 'suggest']]) {
+    const body0 = { reply: '확인했어요', create: type === 'terrain' ? [ev] : [], revise: [], brief: null, suggest: 'research' };
+    const t = await boot(undefined, { promptsDir: undefined, factories: { mock: scripted([body0], true, []) } });
+    try {
+      const r = await t.post('/api/intents', { type, target, text: type === 'free' ? '근거 찾아줘' : '' });
+      const it = await settled(t, r.json.id);
+      assert.notEqual(it.status, 'failed', type + ' ' + it.error);
+      assert.equal((it.rejected || []).length, 0, type);
+      assert.ok(!it.steps.some(s => /suggest/.test(s)), type);
+      assert.equal(it.out && it.out.kind, type === 'free' ? 'suggest' : (type === 'terrain' ? 'terrain' : undefined), type);
+      void expectOut;
+    } finally { await t.srv.close(); }
+  }
+});

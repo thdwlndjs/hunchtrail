@@ -8,18 +8,32 @@
  * 대화에 붙일 항목(thread)과 화면에 띄울 안내(toast)를 여기에 쌓는다.
  */
 
-const KIND = { seed: '출발 관찰', perspective: '관점', hypothesis: '가설', question: '검증 항목', evidence: '근거' };
-const CHILD = { seed: 'perspective', perspective: 'hypothesis', hypothesis: 'question', question: 'evidence' };
+const KIND = { seed: '출발 관찰', perspective: '관점', hypothesis: '가설', question: '검증 항목', evidence: '근거', landscape: '지형', track: '갈래' };
+const CHILD = { seed: 'perspective', perspective: 'hypothesis', hypothesis: 'question', question: 'evidence', track: 'evidence' };
 // 한 노드 아래에 만들 수 있는 종류. CHILD는 사람이 "+ 직접 추가"로 만드는 기본 종류(첫 번째)다.
-// 출발 관찰 아래의 근거는 /지형 결과다. 가설·검증 항목 아래는 그대로다.
-const CHILDREN = { seed: ['perspective', 'evidence'], perspective: ['hypothesis'], hypothesis: ['question'], question: ['evidence'] };
+// /지형 결과의 근거는 갈래(track) 아래에 붙는다. 지형(landscape)·갈래는 서버 코드만 만든다 (엔진·사람이 만들지 않는다).
+const CHILDREN = { seed: ['perspective'], perspective: ['hypothesis'], hypothesis: ['question'], question: ['evidence'], track: ['evidence'] };
 const SLOTS = {
   seed: ['main'],
   perspective: ['main', 'why'],
   hypothesis: ['main', 'link', 'falsify'],
   question: ['main', 'source'],
   evidence: ['main', 'num', 'source', 'link', 'limit', 'stance'],
+  landscape: ['main'],
+  track: ['main'],
 };
+/*
+ * 지형 구조: 출발 관찰 → 지형(L) → 갈래 세 개 → 근거. 구조 노드는 서버가 /지형 요청 때 만들고 늘 확정 상태다.
+ * 사람의 판단이 아니라 자리 정리라서 판단 기록에 남기지 않고, 고치거나 지우거나 제외할 수 없다.
+ * 갈래 이름은 prompts/terrain.md의 A·B·C와 짝이다 (id를 프롬프트가 부른다).
+ */
+const LAND_ID = 'L';
+const TRACKS = [
+  { id: 'LA', title: '시장', main: '이미 존재하는 시장: 유사 제품·서비스와 대체재, 규모, 고객 반응' },
+  { id: 'LB', title: 'LG 동향', main: 'LG전자가 하고 있거나 노리는 것: 제품·발표·투자·철수' },
+  { id: 'LC', title: 'LG 특허', main: 'LG의 공개 특허와 태동 신호' },
+];
+const isStruct = n => !!n && (n.kind === 'landscape' || n.kind === 'track');
 const FIELD_KEYS = ['main', 'why', 'link', 'falsify', 'source', 'num', 'limit', 'stance'];
 // Opportunity Brief의 결과 칸 ①~⑦. prompts/brief.md의 1번 "결과 보고 형식"과 같은 순서다.
 const BRIEF_SECTIONS = [
@@ -86,6 +100,23 @@ function numOf(T, n) {
   while (c && c.parent) { const sib = children(T, c.parent); path.unshift(sib.indexOf(c) + 1); c = node(T, c.parent); }
   return path.join('.');
 }
+// 지형 아래(갈래·근거)인가. 지형 근거는 가설의 하위가 아니라서 가설을 고쳐도 재확인이 되지 않는다.
+function inLand(T, n) {
+  let c = n && node(T, n.parent);
+  while (c) { if (c.kind === 'landscape') return true; c = node(T, c.parent); }
+  return false;
+}
+// 지형 구조가 없으면 만든다. 반환: 새로 만든 개수
+function ensureLandscape(T) {
+  if (!node(T, 's')) return 0;
+  const at = now();
+  const sys = { origin: 'system', prov: { by: 'system', at } };
+  let k = 0;
+  if (!node(T, LAND_ID)) { T.nodes.push(mk(LAND_ID, 'landscape', 's', '지형', { main: '출발 관찰 주변에 이미 있는 것: 시장 · LG 동향 · LG 특허' }, sys)); k++; }
+  for (const t of TRACKS) if (!node(T, t.id)) { T.nodes.push(mk(t.id, 'track', LAND_ID, t.title, { main: t.main }, clone(sys))); k++; }
+  if (k) bump(T);
+  return k;
+}
 function branchTop(T, n) {
   let c = n;
   while (c && c.parent && c.parent !== 's') c = node(T, c.parent);
@@ -94,7 +125,7 @@ function branchTop(T, n) {
 
 /* ---------- 빈 곳 판정 (시안의 gapOf가 기준) ---------- */
 function gapOf(T, n) {
-  if (!n || n.kind === 'seed' || n.status === 'draft' || !alive(T, n)) return null;
+  if (!n || n.kind === 'seed' || isStruct(n) || n.status === 'draft' || !alive(T, n)) return null;
   const kids = liveKids(T, n.id);
   if (n.kind === 'hypothesis') {
     if (!(n.fields.falsify || '').trim()) return { text: '반증 조건 비어 있음', type: 'ask', ask: '반증 조건을 채워줘' };
@@ -125,7 +156,7 @@ function gapTargets(T, activeFor) {
       const q0 = g.text === '반박 미탐색' ? liveKids(T, n.id).find(q => q.kind === 'question') : null;
       ids.add(q0 ? q0.id : n.id);
     }
-    if (n.status === 'recheck' && alive(T, n) && !n.rev && n.parent) ids.add(n.kind === 'evidence' && n.parent === 's' ? n.id : n.parent);
+    if (n.status === 'recheck' && alive(T, n) && !n.rev && n.parent) ids.add(n.kind === 'evidence' && inLand(T, n) ? n.id : n.parent);
   });
   return [...ids].filter(id => {
     const n = node(T, id);
@@ -147,7 +178,7 @@ function propagate(T, fx, n) {
   for (const x of sub(T, n.id)) {
     if (x === n.id) continue;
     const m = node(T, x);
-    if (m && m.status === 'accepted') { m.status = 'recheck'; k++; }
+    if (m && !isStruct(m) && m.status === 'accepted') { m.status = 'recheck'; k++; }
   }
   bump(T);
   if (k) fx.thread.push({ kind: 'prop', id: n.id, title: n.title, k });
@@ -198,7 +229,18 @@ function normalizeNode(n) {
   }
   return n;
 }
-function normalizeTrail(nodes) { if (Array.isArray(nodes)) nodes.forEach(normalizeNode); return nodes; }
+/*
+ * 예전 파일에서는 /지형 근거가 출발 관찰 바로 아래에 있었다. 읽을 때 지형 구조를 만들고 갈래로 옮긴다.
+ * 갈래는 link 맨 앞 표시로 정한다: ③·④는 시장, ⑦은 LG 동향(예전 표시로는 동향과 특허를 가를 수 없다). 표시가 없으면 시장.
+ */
+function migrateTerrain(nodes) {
+  const old = nodes.filter(n => n && n.kind === 'evidence' && n.parent === 's');
+  if (!old.length) return;
+  const T = { nodes, mut: 0 };
+  ensureLandscape(T);
+  for (const n of old) { const lk = ((n.fields && n.fields.link) || '').trim()[0]; n.parent = lk === '⑦' ? 'LB' : 'LA'; }
+}
+function normalizeTrail(nodes) { if (Array.isArray(nodes)) { nodes.forEach(normalizeNode); migrateTerrain(nodes); } return nodes; }
 
 /* ---------- 사람의 판단 (화면 조작 → 서버 코드 → trail.json) ---------- */
 function applyRev(T, fx, n) {
@@ -257,7 +299,7 @@ function keep(T, id) {
 }
 function exclude(T, id) {
   const n = node(T, id);
-  if (!n || n.id === 's') return false;
+  if (!n || n.id === 's' || isStruct(n)) return false;
   n.status = 'excluded';
   delete n.rev;
   logJ(T, '제외', n);
@@ -294,7 +336,7 @@ function addDirect(T, pid) {
 // 반환: 삭제 후 선택할 부모 id
 function removeNode(T, id) {
   const n = node(T, id);
-  if (!n || n.id === 's') return null;
+  if (!n || n.id === 's' || isStruct(n)) return null;
   logJ(T, '삭제', n);
   bump(T);
   const ids = sub(T, id);
@@ -305,7 +347,7 @@ function removeNode(T, id) {
 // 사람이 제목·내용·지지/반박을 직접 고친다. 서버가 가진 노드와 비교해서 달라진 것만 반영한다.
 function edit(T, fx, id, patch) {
   const n = node(T, id);
-  if (!n || n.status === 'excluded' || !patch) return false;
+  if (!n || n.status === 'excluded' || isStruct(n) || !patch) return false;
   const title = patch.title != null ? cleanStr(patch.title, LIMITS.title) : n.title;
   const fields = patch.fields ? cleanFields(n.kind, patch.fields) : n.fields;
   // 지지/반박은 지우는 값이 아니라서, 보낸 fields에 없으면 지금 값을 그대로 둔다
@@ -392,7 +434,7 @@ function rows(T) {
     const q = node(T, n.parent);
     let h = q;
     while (h && h.kind !== 'hypothesis' && h.parent) h = node(T, h.parent);
-    const direct = n.parent === 's';
+    const direct = inLand(T, n);
     const top = direct ? null : branchTop(T, n);
     const hy = h && h.kind === 'hypothesis' ? h : null;
     const lk = (n.fields.link || '').trim();
@@ -400,7 +442,7 @@ function rows(T) {
     const secDef = BRIEF_SECTIONS.find(x => x.n === secN);
     out.push({
       no: out.length + 1, id: n.id, hid: hy ? hy.id : null,
-      cat: direct ? (secDef ? `${secDef.n} ${secDef.label}` : '출발 관찰') : (top ? top.title : ''),
+      cat: direct ? (secDef ? `${secDef.n} ${secDef.label}` : '지형') : (top ? top.title : ''),
       claim: hy ? hy.title : (direct ? `지형 · ${q ? q.title : ''}` : (q ? q.title : '')),
       ev: (stanceOf(n) === 'refutes' ? '[반박] ' : '') + (n.title || ''),
       num: n.fields.num || '', src: n.fields.source || '', link: n.fields.link || '', limit: n.fields.limit || '',
@@ -438,7 +480,7 @@ function draftBrief(T) {
 }
 
 module.exports = {
-  KIND, CHILD, CHILDREN, SLOTS, FIELD_KEYS, BRIEF_SECTIONS, NUMERALS, STANCES, LIMITS, stanceOf, normalizeNode, normalizeTrail,
+  KIND, CHILD, CHILDREN, SLOTS, LAND_ID, TRACKS, isStruct, inLand, ensureLandscape, FIELD_KEYS, BRIEF_SECTIONS, NUMERALS, STANCES, LIMITS, stanceOf, normalizeNode, normalizeTrail,
   clone, now, uid, short, hhmm, mk,
   node, children, isClaim, propagates, isPend, order, alive, liveKids, pending, evidenceUnder, sub, numOf, branchTop,
   gapOf, counts, gapTargets,

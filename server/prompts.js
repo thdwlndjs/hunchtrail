@@ -7,7 +7,7 @@ const path = require('path');
 
 const FILES = {
   always: 'always.md', research: 'research.md', brief: 'brief.md', ppt: 'ppt.md',
-  start: 'start.md', terrain: 'terrain.md', retry: 'retry.md',
+  start: 'start.md', terrain: 'terrain.md', retry: 'retry.md', free: 'free.md',
   'lens-reality': 'lens-reality.md', 'lens-jobs': 'lens-jobs.md', 'lens-musk': 'lens-musk.md',
 };
 // /다시보기의 렌즈 칩 → 파일. 칩을 고르지 않으면 현실점검.
@@ -46,7 +46,7 @@ function loadFor(type, dir, opts) {
   dir = resolveDir(dir);
   opts = opts || {};
   const out = { always: readOne(dir, 'always') };
-  if (type === 'research' || type === 'brief' || type === 'ppt' || type === 'start') out[type] = readOne(dir, type);
+  if (type === 'research' || type === 'brief' || type === 'ppt' || type === 'start' || type === 'free') out[type] = readOne(dir, type);
   else if (type === 'terrain') { out.terrain = readOne(dir, 'terrain'); out.researchTail = researchTail(readOne(dir, 'research')); }
   else if (type === 'lens') out.lens = readOne(dir, LENSES[opts.lens] || LENSES[DEFAULT_LENS]);
   return out;

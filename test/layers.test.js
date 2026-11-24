@@ -124,28 +124,50 @@ test('관점 넓히기: start.md를 붙이고 [요청]은 "3번과 4번만 해�
   } finally { await t.srv.close(); }
 });
 
-/* ---------- 2. 출발 관찰 아래 근거 ---------- */
+/* ---------- 2. 지형 근거 ---------- */
 
-test('근거는 출발 관찰 아래에도 붙고, 가설을 고쳐도 그 근거는 재확인으로 바뀌지 않는다', () => {
+test('지형 근거는 갈래 아래에 붙고, 가설을 고쳐도 그 근거는 재확인으로 바뀌지 않는다. 지형·갈래 자리는 그대로다', () => {
   const T = { nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 };
-  T.nodes.push(core.mk('ev-s', 'evidence', 's', '지형: 유사 제품', { main: 'm', source: 'src', link: '③ 연결', num: '2023', stance: 'supports' }));
+  assert.equal(core.ensureLandscape(T), 4);
+  assert.equal(core.ensureLandscape(T), 0, '두 번 불러도 한 번만 만든다');
+  assert.equal(T.judgments.length, 0, '자리 정리는 판단 기록에 남지 않는다');
+  T.nodes.push(core.mk('ev-s', 'evidence', 'LA', '지형: 유사 제품', { main: 'm', source: 'src', link: '③ 연결', num: '2023', stance: 'supports' }));
   const fx = { thread: [], toast: null };
   core.edit(T, fx, 'h2', { title: '원격 정비 가설(고침)' });
   assert.equal(core.node(T, 'e1').status, 'recheck');                               // 가설 아래는 전파
-  assert.equal(core.node(T, 'ev-s').status, 'accepted');                            // 출발 관찰 바로 아래는 그대로
+  assert.equal(core.node(T, 'ev-s').status, 'accepted');                            // 지형 아래는 그대로
   assert.ok(!fx.thread.some(m => m.kind === 'restart'));
   core.edit(T, fx, 'p1', { title: '관점 고침' });
   assert.equal(core.node(T, 'ev-s').status, 'accepted');
   core.edit(T, fx, 's', { title: '출발 관찰 고침' });
   assert.equal(core.node(T, 'ev-s').status, 'recheck');                             // 출발 관찰이 바뀌면 지형 근거도 다시 본다
   assert.ok(fx.thread.some(m => m.kind === 'restart'));
+  assert.ok(['L', 'LA', 'LB', 'LC'].every(id => core.node(T, id).status === 'accepted'), '자리는 재확인이 되지 않는다');
+  assert.equal(core.gapOf(T, core.node(T, 'LA')), null);
+  assert.equal(core.edit(T, fx, 'LA', { title: '바꿈' }), false);
+  assert.equal(core.removeNode(T, 'L'), null);
+  assert.equal(core.exclude(T, 'LB'), false);
 });
 
-test('빈 곳 판정·근거표·재확인 대상이 출발 관찰 아래 근거를 제대로 다룬다', () => {
+test('예전 파일의 출발 관찰 바로 아래 근거는 읽을 때 갈래로 옮긴다 (③·④는 시장, ⑦은 LG 동향)', () => {
+  const nodes = sampleNodes();
+  nodes.push(core.mk('ev-a', 'evidence', 's', '유사 제품', { main: 'm', link: '③ 시장' }));
+  nodes.push(core.mk('ev-b', 'evidence', 's', 'LG 특허', { main: 'm', link: '⑦ LG' }));
+  nodes.push(core.mk('ev-c', 'evidence', 's', '표시 없음', { main: 'm' }));
+  core.normalizeTrail(nodes);
+  const by = id => nodes.find(n => n.id === id);
+  assert.equal(by('ev-a').parent, 'LA'); assert.equal(by('ev-b').parent, 'LB'); assert.equal(by('ev-c').parent, 'LA');
+  assert.equal(by('L').parent, 's'); assert.equal(by('LC').parent, 'L');
+  core.normalizeTrail(nodes);
+  assert.equal(nodes.filter(n => core.isStruct(n)).length, 4, '여러 번 읽어도 같다');
+});
+
+test('빈 곳 판정·근거표·재확인 대상이 지형 근거를 제대로 다룬다', () => {
   const T = { nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 };
-  T.nodes.push(core.mk('ev-a', 'evidence', 's', '유사 제품', { main: 'm', source: 'src', link: '③ 시장', num: '2023', stance: 'supports' }));
-  T.nodes.push(core.mk('ev-b', 'evidence', 's', 'LG 특허', { main: 'm', source: 'src', link: '⑦ LG', num: '출원 3건', stance: 'supports' }));
-  T.nodes.push(core.mk('ev-c', 'evidence', 's', '출처 없음', { main: 'm', link: '④ 규모', stance: 'supports' }));
+  core.ensureLandscape(T);
+  T.nodes.push(core.mk('ev-a', 'evidence', 'LA', '유사 제품', { main: 'm', source: 'src', link: '③ 시장', num: '2023', stance: 'supports' }));
+  T.nodes.push(core.mk('ev-b', 'evidence', 'LC', 'LG 특허', { main: 'm', source: 'src', link: '⑦ LG', num: '출원 3건', stance: 'supports' }));
+  T.nodes.push(core.mk('ev-c', 'evidence', 'LA', '출처 없음', { main: 'm', link: '④ 규모', stance: 'supports' }));
   assert.equal(core.gapOf(T, core.node(T, 'ev-a')), null);
   assert.equal(core.gapOf(T, core.node(T, 'ev-c')).text, '출처 없음');
   assert.equal(core.gapOf(T, core.node(T, 's')), null);
@@ -157,13 +179,13 @@ test('빈 곳 판정·근거표·재확인 대상이 출발 관찰 아래 근거
   assert.equal(rows.find(r => r.id === 'e1').cat, '선박 운영비');                     // 관점 아래 근거는 그대로 관점 제목
   // 지형 근거가 가설의 반박 미탐색 판정에 끼지 않는다
   assert.equal((core.gapOf(T, core.node(T, 'h2')) || {}).text, '반박 미탐색');
-  // 재확인이 된 지형 근거는 그 근거 자신을 다시 본다 (부모=출발 관찰에 /조사를 걸지 않는다)
+  // 재확인이 된 지형 근거는 그 근거 자신을 다시 본다 (부모=갈래에 /조사를 걸지 않는다)
   core.node(T, 'ev-a').status = 'recheck';
   const targets = core.gapTargets(T, () => false);
-  assert.ok(targets.includes('ev-a') && !targets.includes('s'));
+  assert.ok(targets.includes('ev-a') && !targets.includes('LA') && !targets.includes('s'));
 });
 
-test('엔진이 낸 출발 관찰 아래 근거가 서버를 통해 draft로 들어오고 승인되면 근거표에 ⑦이 보인다', async () => {
+test('엔진이 낸 지형 근거가 서버를 통해 갈래 아래 draft로 들어오고 승인되면 근거표에 ⑦이 보인다', async () => {
   const t = await boot(undefined, real());
   try {
     await t.post('/api/project', { seed: SEED });
@@ -176,7 +198,8 @@ test('엔진이 낸 출발 관찰 아래 근거가 서버를 통해 draft로 들
     assert.equal(it.rejected.length, 0);
     const ev = (await state(t)).trail.nodes.filter(n => n.kind === 'evidence');
     assert.equal(ev.length, 3);
-    assert.ok(ev.every(e => e.parent === 's' && e.status === 'draft'));
+    assert.ok(ev.every(e => ['LA', 'LB', 'LC'].includes(e.parent) && e.status === 'draft'));
+    assert.deepEqual((await state(t)).trail.nodes.filter(n => core.isStruct(n)).map(n => n.id + ':' + n.status), ['L:accepted', 'LA:accepted', 'LB:accepted', 'LC:accepted']);
     assert.deepEqual(ev.map(e => e.fields.link[0]).sort(), ['③', '④', '⑦']);
     await t.post('/api/actions', { type: 'approveAll' });
     // 사람이 가설을 고쳐도 지형 근거는 그대로
@@ -195,7 +218,7 @@ test('엔진이 낸 출발 관찰 아래 근거가 서버를 통해 draft로 들
 
 /* ---------- 3. 명령: /지형 · /다시보기 ---------- */
 
-test('/지형: terrain.md와 research.md의 4번·5번만 문장 그대로 붙고, 부모는 늘 출발 관찰이다', async () => {
+test('/지형: terrain.md와 research.md의 4번·5번만 문장 그대로 붙고, 대상은 늘 출발 관찰이다', async () => {
   const t = await boot(undefined, real({ autoStart: false }));
   try {
     await t.post('/api/project', { seed: SEED });
@@ -215,13 +238,14 @@ test('/지형: terrain.md와 research.md의 4번·5번만 문장 그대로 붙�
   } finally { await t.srv.close(); }
 });
 
-test('/지형 결과가 출발 관찰이 아닌 곳에 붙거나 기존 노드를 고치려 하면 그 제안만 버린다', () => {
+test('/지형 결과가 갈래가 아닌 곳에 붙거나 기존 노드를 고치려 하면 그 제안만 버린다', () => {
   const T = { nodes: sampleNodes(), brief: {}, judgments: [], mut: 0 };
+  core.ensureLandscape(T);
   const it = { id: 'i-t', type: 'terrain', target: 's', steps: [], results: [], revs: [], out: {} };
   const ev = (parent, title) => ({ ref: null, kind: 'evidence', parent, parentRef: null, title, fields: { main: 'm', stance: 'supports' } });
-  const r = applyOps(T, it, { create: [ev('s', '맞는 근거'), ev('q2', '검증 항목 아래 근거'), { ref: 1, kind: 'perspective', parent: 's', title: '관점', fields: {} }], revise: [{ id: 'h1', title: '바꿈', fields: {} }] }, { agent: 'T' });
-  assert.equal(r.applied, 1); assert.equal(r.skipped, 3);
-  assert.match(it.rejected.map(x => x.why).join('\n'), /지형 결과는 출발 관찰 바로 아래 근거만 받아요/);
+  const r = applyOps(T, it, { create: [ev('LA', '맞는 근거'), ev('s', '출발 관찰 바로 아래 근거'), ev('q2', '검증 항목 아래 근거'), { ref: 1, kind: 'perspective', parent: 's', title: '관점', fields: {} }, { ref: 2, kind: 'track', parent: 'L', title: '새 갈래', fields: {} }], revise: [{ id: 'h1', title: '바꿈', fields: {} }] }, { agent: 'T' });
+  assert.equal(r.applied, 1); assert.equal(r.skipped, 5);
+  assert.match(it.rejected.map(x => x.why).join('\n'), /지형 결과는 갈래\(LA 시장 · LB LG 동향 · LC LG 특허\) 아래 근거만 받아요/);
   assert.match(it.rejected.map(x => x.why).join('\n'), /지형은 새 근거만 받아요/);
 });
 
