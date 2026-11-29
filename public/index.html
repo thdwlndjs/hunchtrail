@@ -2040,8 +2040,8 @@ catch(_){
 }
 
 
-function beginProject(body){return post('/api/project',body).then(j=>{if(!j)return;selected=body.sample?null:'s';panelOpen=false;lastApproved=null;setFilter('all');forceScroll=true;switchView('canvas');renderAll();setTimeout(()=>fitAll(true),20)})}
-function startNew(){const go=()=>{const t=prompt('직감 한 줄을 적어주세요','');if(!t||!t.trim())return;beginProject({seed:t.trim()})};
+function beginProject(body){return post('/api/project',body).then(j=>{if(!j)return;selected=body.sample||body.blank?null:'s';panelOpen=false;lastApproved=null;setFilter('all');forceScroll=true;switchView('canvas');renderAll();setTimeout(()=>fitAll(true),20)})}
+function startNew(){const go=()=>beginProject({blank:true}).then(()=>setTimeout(()=>{const i=$('startInput');if(i)i.focus()},30));
   const k=nodes.filter(n=>n.kind!=='seed').length;if(!node('s')||(!node('s').title&&!k)){go();return}
   confirmDanger({title:'새로 시작할까요?',body:`지금 작업(노드 ${k}개, 근거표와 Opportunity Brief)이 지워져요. 되돌릴 수 없어요.`,confirm:'새로 시작',onConfirm:go})}
 let focusMode=false;

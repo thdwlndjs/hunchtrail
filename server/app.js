@@ -560,13 +560,15 @@ class App extends EventEmitter {
     return {};
   }
 
-  // seed: 직감 한 줄. sample: 예시 데이터로 되돌리기
+  // seed: 직감 한 줄. sample: 예시 데이터로 되돌리기. blank: 빈 프로젝트("직감 한 줄로 시작" 화면)로 되돌리기
   startProject(body) {
     body = body || {};
     if (this.running) { this.running.cancel = true; this._cancelRunning(); }
     const s = this.session;
     if (body.sample) {
       this.store.T = { nodes: sampleNodes(), brief: sampleBrief(), judgments: [], mut: 0 };
+    } else if (body.blank) {
+      this.store.T = { nodes: [], brief: emptyBrief(), judgments: [], mut: 0 };
     } else {
       const v = String(body.seed || '').trim().slice(0, 500);
       if (!v) throw new ActionError('직감 한 줄을 적어주세요');
@@ -576,12 +578,12 @@ class App extends EventEmitter {
         judgments: [], mut: 0,
       };
     }
-    this.store.chat = { thread: [{ kind: 'welcome' }], intents: [] };
+    this.store.chat = { thread: body.blank ? [] : [{ kind: 'welcome' }], intents: [] };
     this.store.clearRaw();
     s.n++; s.sessionId = null; s.fresh = false;
     this.store.touch('trail', 'chat', 'session');
     // 직감을 넣어 시작하면 첫 엔진 턴을 출발 정리로 자동으로 돌린다 (예시 데이터와 엔진을 아직 안 골랐을 때는 건너뛴다)
-    if (!body.sample && this.autoStart && s.engine) {
+    if (!body.sample && !body.blank && this.autoStart && s.engine) {
       this.chat.thread.push({ kind: 'user', text: core.node(this.T, 's').fields.main, type: 'start', target: null, js: [] });
       this._createIntent('start', 's', '', { noUser: true, js: [] });
       this._afterCreate();

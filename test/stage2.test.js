@@ -29,6 +29,19 @@ test('첫 실행은 예시 데이터가 아니라 빈 프로젝트이고, 엔진
   } finally { await t.srv.close(); }
 });
 
+test('새로 시작(blank)은 직감을 묻지 않고 첫 실행과 같은 빈 프로젝트로 되돌리며, 출발 정리를 돌리지 않는다', async () => {
+  const t = await boot(undefined, { autoStart: true });
+  try {
+    assert.ok(t.srv.app.T.nodes.length);
+    const r = await t.post('/api/project', { blank: true });
+    assert.equal(r.status, 200);
+    const st = (await t.get('/api/state')).json;
+    assert.deepEqual(st.trail.nodes, []);
+    assert.deepEqual(st.chat.thread, []);
+    assert.deepEqual(st.chat.intents, []);
+  } finally { await t.srv.close(); }
+});
+
 test('빈 프로젝트도 껐다 켜면 그대로 빈 프로젝트이고, 직감 한 줄을 넣으면 시작된다', async () => {
   const dir = tmpDir();
   let t = await boot(dir, { empty: true });
